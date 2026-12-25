@@ -8,12 +8,12 @@
 | 市場 | 首版來源 | 費用 | 主要限制 |
 |---|---|---|---|
 | 台股報價、K 線 | Yahoo Finance | 免費、免金鑰 | 延遲 20 分鐘 |
-| 台股籌碼、選股 | 證交所、櫃買中心 | 免費、免金鑰 | 盤後資料 |
+| 台股籌碼、選股 | 證交所、櫃買中心、集保結算所 | 免費、免金鑰 | 盤後資料 |
 | 美股 | Yahoo Finance | 免費、免金鑰 | 不是官方 API |
 | 美國期貨（ES、NQ 等） | Yahoo Finance | 免費、免金鑰 | CME 延遲 10 分鐘 |
 | 美股選擇權 | Yahoo Finance | 免費、免金鑰 | 延遲 15 分鐘 |
 | 加密貨幣現貨、永續合約 | Binance 公開行情 | 免費、免金鑰 | 依請求權重限流 |
-| 台指期、選擇權 | 期交所 | 免費、免金鑰 | 只有每日資料 |
+| 台指期、選擇權 | FinMind（歷史）、期交所 OpenAPI（最新一天） | 免費、免金鑰 | 每日資料；FinMind 每小時 300 次 |
 
 需要時再申請的來源：
 
@@ -102,7 +102,39 @@
 - **OpenAPI 沒找到個股三大法人**，上市的這項資料要用官網查詢。櫃買中心的 OpenAPI 有。
 - **官網查詢不是正式 API**，格式可能改變，請求頻率限制也沒有公開說明。
 - **期交所 OpenAPI** 有期貨、選擇權每日行情與三大法人資料。
-- **尚未驗證**：櫃買中心與融資融券能否按日期回溯。
+- **已驗證**：櫃買中心與融資融券都能按日期回溯，系統用它們回補 2 年。
+
+## 系統實際收集的資料
+
+| 資料 | 來源 | 範圍 |
+|---|---|---|
+| 每日行情、三大法人、融資融券 | 證交所、櫃買中心官網，按日期查 | 2 年 |
+| 除權息、減資、變更面額、分割的參考價 | 證交所、櫃買中心官網，按月查 | 2 年 |
+| 本益比、股價淨值比、殖利率 | 證交所 `BWIBBU_d`、櫃買中心 `peQryDate` | 最新一天 |
+| 月營收 | 證交所 `t187ap05_L`、櫃買中心 `mopsfin_t187ap05_O` | 最新月份，逐月累積 |
+| 股權分散 | 集保結算所開放資料 | 只有最新一週，逐週累積 |
+| 台股股利 | FinMind `TaiwanStockDividend` | 2000 年起 |
+| 財報日 | Yahoo | 最近幾季與下一次 |
+| 期貨日行情 | FinMind `TaiwanFuturesDaily` | 2010 年起；微台指 2024-07-29 起 |
+| 法人期權部位 | FinMind | 2018-06-05 起 |
+| 選擇權、大額交易人 | 期交所 OpenAPI | 只有最新一天，逐日累積；選擇權保留 15 天 |
+
+- **期貨行情核對**：2026-12-24 五種期貨、日夜盤共 40 筆，FinMind 和期交所 OpenAPI 完全相同。
+- **台股股利不用 Yahoo**：同一天除權又除息時，Yahoo 的算法不一致。
+- **期交所官網下載回傳 403**，所以歷史資料改用 FinMind。
+
+## 台灣期貨契約
+
+| 商品 | 代號 | 每點 | 最小跳動 |
+|---|---|---|---|
+| 台指期 | `TXF1!` | 200 元 | 1 點 |
+| 小台指 | `MXF1!` | 50 元 | 1 點 |
+| 微台指 | `TMF1!` | 10 元 | 1 點 |
+| 電子期 | `EXF1!` | 4,000 元 | 0.05 點 |
+| 金融期 | `FXF1!` | 1,000 元 | 0.2 點 |
+
+- 日盤 08:45–13:45，夜盤 15:00–次日 05:00。夜盤算進下一個交易日。
+- `TMF1!`、`FXF1!` 依 TradingView 的命名規則推得，沒有直接查到。只含日盤的 `TXFD1!` 等代號是系統自己取的。
 
 ## 永豐 Shioaji（不採用）
 
@@ -128,6 +160,7 @@
 - [富果方案](https://developer.fugle.tw/pricing)、[歷史 K 線](https://developer.fugle.tw/docs/data/http-api/historical/candles)、[行情快照](https://developer.fugle.tw/docs/data/http-api/snapshot/quotes)、[期權行情](https://developer.fugle.tw/docs/data-futopt/http-api/getting-started/)、[金鑰與規範](https://developer.fugle.tw/docs/key/)、[常見問答](https://developer.fugle.tw/docs/faq/intro)
 - [FinMind 方案](https://finmind.github.io/Pricing/)、[FinMind 即時資料](https://finmind.github.io/tutor/TaiwanMarket/RealTime/)
 - [證交所 OpenAPI](https://openapi.twse.com.tw/)、[三大法人買賣超日報](https://www.twse.com.tw/zh/trading/foreign/t86.html)、[期交所 OpenAPI](https://openapi.taifex.com.tw/)
+- 期貨規格：期交所[台指期](https://www.taifex.com.tw/cht/2/tX)、[小台指](https://www.taifex.com.tw/cht/2/mTX)、[微台指](https://www.taifex.com.tw/cht/2/tMF)，[玉山證券](https://www.esunsec.com.tw/futures/beginner/contracts-1.aspx)、[台新期貨](https://www.tsfutures.com.tw/product-specification)、[中信證券的交易時間](https://www.ctbcsec.com/Futures/TransactionNotice)
 - [Shioaji 使用限制](https://sinotrade.github.io/zh/tutor/limit/)
 - [Alpaca 行情方案](https://docs.alpaca.markets/docs/about-market-data-api)、[Alpaca 行情 FAQ](https://docs.alpaca.markets/us/docs/market-data-faq)
 - [Binance 公開行情網址](https://developers.binance.com/docs/binance-spot-api-docs/faqs/market_data_only)

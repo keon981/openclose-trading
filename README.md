@@ -1,7 +1,8 @@
 # Market Watch
 
-A charting app for one person on one computer: Taiwan and US stocks, US futures and crypto in a
-TradingView-style interface. It runs locally and needs no API keys.
+A charting app for one person on one computer: Taiwan and US stocks, futures, options and crypto in a
+TradingView-style interface. Tabs below the chart pick Taiwan stocks, show who buys and holds them,
+list futures and options, and report on backtests. It runs locally and needs no API keys.
 
 The plan and the research behind it are in [`docs/`](docs/plan.md) (Traditional Chinese).
 
@@ -56,8 +57,8 @@ any prices to show.
 | `vp run prepare:void`  | Regenerates Void's types after a change to the routes or `db` |
 
 `void db reset` empties the `public` schema without asking. The symbol lists and quotes in it come
-back by themselves. Watchlists, layouts, drawings and alerts are in the `user_data` schema, which a
-reset leaves alone.
+back by themselves. A reset leaves `user_data` alone, with the watchlists, layouts, drawings, alerts
+and saved screens, and `market_data`, with the history collected.
 
 ## Data flow
 
@@ -67,39 +68,56 @@ Quotes   Yahoo / Binance -> quote gateway (polls) -> PostgreSQL -> fate live eve
 Bars     chart -> GET /api/get-bars -> cache, or Yahoo / Binance
 Search   chart -> GET /api/search-symbols -> symbol lists in PostgreSQL, and Yahoo for the US
 Own data watchlists -> fate mutations; layouts, drawings and alerts -> /api/* -> user_data
+Taiwan   exchanges / TDCC / FinMind / TAIFEX -> market collector -> market_data
+         -> /api/* -> tabs below the chart, sub-charts and the bars of Taiwan futures
+Backtest strategy on the chart -> engine in the browser -> orders on the chart, report in its tab
 ```
 
 - **Quote gateway** (`durable-objects/quote-gateway.ts`): the only place that asks for quotes. A
   page leases the symbols it shows for 90 seconds and renews every 30. While a lease runs, the
   gateway polls Binance every 3 seconds and Yahoo every 15, skips closed markets, and backs off
   after a failure. Several open tabs share the same polls.
+- **Market collector** (`durable-objects/market-collector.ts`): brings Taiwan's after-hours data up to
+  date by itself, one request at a time per source, and fills in the days missed. The first run goes
+  back two years and takes hours; the status in the corner of the tabs counts what is left.
 - **Market adapters** (`src/market/`): turn each source's symbols, times and prices into one model.
   A new source for a market means a new adapter here and nothing else.
 - **RPC routes** (`routes/api/`): named after what they do. Each answers `{ ok, data }` or
   `{ ok, error }`; the HTTP status only says whether the request itself went through.
 
-| Source                                              | Used for                              | Called by               |
-| --------------------------------------------------- | ------------------------------------- | ----------------------- |
-| Yahoo Finance through `yahoo-finance2` (unofficial) | Bars and quotes of stocks and futures | `src/market/yahoo.ts`   |
-| `data-api.binance.vision`                           | Bars, quotes and symbols of crypto    | `src/market/binance.ts` |
-| `openapi.twse.com.tw`, `www.tpex.org.tw/openapi`    | Codes and Chinese names, once a day   | `src/market/catalog.ts` |
+| Source                                              | Used for                                                     | Called by                                                                |
+| --------------------------------------------------- | ------------------------------------------------------------ | ------------------------------------------------------------------------ |
+| Yahoo Finance through `yahoo-finance2` (unofficial) | Bars and quotes of stocks and futures                        | `src/market/yahoo.ts`                                                    |
+| `data-api.binance.vision`                           | Bars, quotes and symbols of crypto                           | `src/market/binance.ts`                                                  |
+| `openapi.twse.com.tw`, `www.tpex.org.tw/openapi`    | Codes, Chinese names and monthly revenue                     | `src/market/catalog.ts`, `fundamentals.ts`                               |
+| `www.twse.com.tw`, `www.tpex.org.tw`                | Daily prices, institutions, margin, ratios, reference prices | `src/market/daily-reports.ts`, `fundamentals.ts`, `price-adjustments.ts` |
+| `opendata.tdcc.com.tw`                              | Holders by size, newest week only                            | `src/market/fundamentals.ts`                                             |
+| `api.finmindtrade.com`                              | Taiwan dividends, futures, institutions' positions           | `src/market/finmind.ts`                                                  |
+| `openapi.taifex.com.tw`                             | Index options, large traders, put/call ratio                 | `src/market/derivatives.ts`                                              |
 
 ## Layout
 
-| Path                 | Contents                                                            |
-| -------------------- | ------------------------------------------------------------------- |
-| `pages/`             | The one page, rendered in the browser only                          |
-| `src/chart/`         | The TradeCanvas widget, its data feed, market rules, own indicators |
-| `src/fate/`          | Entities and mutations that fate serves                             |
-| `src/market/`        | Market adapters, trading hours, symbol lists; no framework code     |
-| `src/rpc/`           | The envelope and the schemas both sides share                       |
-| `src/server/`        | Database access behind the routes                                   |
-| `src/__tests__/unit` | Unit tests                                                          |
+| Path                 | Contents                                                                    |
+| -------------------- | --------------------------------------------------------------------------- |
+| `pages/`             | The one page, rendered in the browser only                                  |
+| `src/chart/`         | The TradeCanvas widget, its data feed, market rules, own indicators         |
+| `src/fate/`          | Entities and mutations that fate serves                                     |
+| `src/market/`        | Market adapters, trading hours, metrics, backtest engine; no framework code |
+| `src/panel/`         | The tabs below the chart                                                    |
+| `durable-objects/`   | The quote gateway and the market collector                                  |
+| `src/rpc/`           | The envelope and the schemas both sides share                               |
+| `src/server/`        | Database access behind the routes                                           |
+| `src/__tests__/unit` | Unit tests                                                                  |
 
 ## Known limits
 
 - Yahoo's Taiwan prices are 20 minutes late. The status bar shows the delay of each symbol.
-- Yahoo has no TPEx index, and no Taiwan futures or options.
+- Yahoo has no TPEx index.
+- Taiwan futures have daily, weekly and monthly bars only. They follow the nearest contract, and the
+  gap at each rollover is left in.
+- TDCC's list of holders and TAIFEX's options and large traders cover the newest week or day only.
+  Those missed while the app was not running cannot be fetched later.
+- Backtests do not round quantities to whole shares or contracts.
 - Intraday history ends where Yahoo's does: about 30 days of 1-minute bars, 60 days of 5 to 30
   minutes, 730 days of 1 hour. On 30-minute bars that is about 360 of a Taiwan stock, too few for
   a 233-bar EMA to settle.
@@ -113,3 +131,7 @@ Own data watchlists -> fate mutations; layouts, drawings and alerts -> /api/* ->
 script [Adaptive SNR & S/R Pro \[W.AIgo\]](https://tw.tradingview.com/script/CHcexwWm/) by
 win1081402, under the [Mozilla Public License 2.0](https://mozilla.org/MPL/2.0/). See
 [the notes on the port](docs/research/snr-indicator.md).
+
+`src/chart/x48-strategy.ts` is a port of the TradingView scripts
+[X48 - Strategy and X48_LibaryStrategyStatus](https://tw.tradingview.com/script/Vg4LmYYm-X48-LibaryStrategyStatus/)
+by X4815162342, under the same license. Its settings for trading bots are left out.
