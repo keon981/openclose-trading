@@ -27,7 +27,6 @@
     "lucide-react": "^1.96.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "react-error-boundary": "^6.1.7",
     "react-fate": "3.5.1",
     "react-resizable-panels": "^4.28.0",
     "shadcn": "^4.24.1",

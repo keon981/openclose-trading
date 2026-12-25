@@ -231,9 +231,6 @@ importers:
       react-dom:
         specifier: ^19.3.1
         version: 19.3.1(react@19.3.1)
-      react-error-boundary:
-        specifier: ^6.1.7
-        version: 6.1.7(@types/react@19.3.4)(react@19.3.1)
       react-fate:
         specifier: 3.5.1
         version: 3.5.1(@trpc/client@11.37.2(@trpc/server@11.37.2(@types/ws@8.5.10)(typescript@7.1.2))(typescript@7.1.2))(@trpc/server@11.37.2(@types/ws@8.5.10)(typescript@7.1.2))(@voidzero-dev/vite-plus-core@8.4.4001(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.16)(typescript@7.1.2)(yaml@2.9.1))(drizzle-orm@0.45.4(@cloudflare/workers-types@5.20261217.1)(@opentelemetry/api@1.9.1)(better-sqlite3@13.2.0)(kysely@0.29.10)(mysql2@3.27.0(@types/node@26.6.12))(pg@8.23.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -3870,15 +3867,6 @@ packages:
     peerDependencies:
       react: ^19.3.1
 
-  react-error-boundary@6.1.7:
-    resolution: {integrity: sha512-S/Z7kh0Sf728dN4+ZM7lUineLs8eaifIeYCqJBpRPqLfazWPLP97b+/Gi+hDiEuvvAiuxW9Blshh1BZQkLOKfA==}
-    peerDependencies:
-      '@types/react': ^18.0.0 || ^19.0.0
-      react: ^18.0.0 || ^19.0.0
-    peerDependenciesMeta:
-      '@types/react':
-        optional: true
-
   react-fate@3.5.1:
     resolution: {integrity: sha512-RwkIgu9qbpeTysc/zNnyQUimGtxmBEBgP8aGcrbrWspK3juGGdN4vsu2Xqdy+ChP1OL4ILzIkhBIF+RRPVwqtQ==}
     hasBin: true
@@ -7239,12 +7227,6 @@ snapshots:
     dependencies:
       react: 19.3.1
       scheduler: 0.28.0
-
-  react-error-boundary@6.1.7(@types/react@19.3.4)(react@19.3.1):
-    dependencies:
-      react: 19.3.1
-    optionalDependencies:
-      '@types/react': 19.3.4
 
   react-fate@3.5.1(@trpc/client@11.37.2(@trpc/server@11.37.2(@types/ws@8.5.10)(typescript@7.1.2))(typescript@7.1.2))(@trpc/server@11.37.2(@types/ws@8.5.10)(typescript@7.1.2))(@voidzero-dev/vite-plus-core@8.4.4001(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.16)(typescript@7.1.2)(yaml@2.9.1))(drizzle-orm@0.45.4(@cloudflare/workers-types@5.20261217.1)(@opentelemetry/api@1.9.1)(better-sqlite3@13.2.0)(kysely@0.29.10)(mysql2@3.27.0(@types/node@26.6.12))(pg@8.23.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1):
     dependencies:
