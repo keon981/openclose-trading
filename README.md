@@ -65,7 +65,8 @@ and saved screens, and `market_data`, with the history collected.
 ```
 Quotes   Yahoo / Binance -> quote gateway (polls) -> PostgreSQL -> fate live event (SSE)
          -> quote bridge -> watchlist and the last bar of the chart
-Bars     chart -> GET /api/get-bars -> cache, or Yahoo / Binance
+Bars     chart -> GET /api/get-bars -> cache, or Yahoo / Binance; market_data fills in the days
+         Yahoo leaves out of a Taiwan stock
 Search   chart -> GET /api/search-symbols -> symbol lists in PostgreSQL, and Yahoo for the US
 Own data watchlists -> fate mutations; layouts, drawings and alerts -> /api/* -> user_data
 Taiwan   exchanges / TDCC / FinMind / TAIFEX -> market collector -> market_data
@@ -112,12 +113,14 @@ Backtest strategy on the chart -> engine in the browser -> orders on the chart, 
 ## Known limits
 
 - Yahoo's Taiwan prices are 20 minutes late. The status bar shows the delay of each symbol.
-- Yahoo has no TPEx index.
+- Yahoo has no TPEx index, and no 1-hour bars of Taiwan stocks for 2026-04-20. Its prices of 0050
+  before 2014 leave out the split of 2025.
 - Taiwan futures have daily, weekly and monthly bars only. They follow the nearest contract, and the
   gap at each rollover is left in.
 - TDCC's list of holders and TAIFEX's options and large traders cover the newest week or day only.
   Those missed while the app was not running cannot be fetched later.
-- Backtests do not round quantities to whole shares or contracts.
+- Backtests trade the prices on the chart: turn on 還原 first for dividends to count. They do not
+  round quantities to whole shares or contracts.
 - Intraday history ends where Yahoo's does: about 30 days of 1-minute bars, 60 days of 5 to 30
   minutes, 730 days of 1 hour. On 30-minute bars that is about 360 of a Taiwan stock, too few for
   a 233-bar EMA to settle.
@@ -134,4 +137,4 @@ win1081402, under the [Mozilla Public License 2.0](https://mozilla.org/MPL/2.0/)
 
 `src/chart/x48-strategy.ts` is a port of the TradingView scripts
 [X48 - Strategy and X48_LibaryStrategyStatus](https://tw.tradingview.com/script/Vg4LmYYm-X48-LibaryStrategyStatus/)
-by X4815162342, under the same license. Its settings for trading bots are left out.
+by X4815162342, under the same license. See [the notes on the port](docs/research/x48-strategy.md).
