@@ -1,12 +1,15 @@
 import {
   bigint,
   boolean,
+  date,
   doublePrecision,
   integer,
   jsonb,
   pgSchema,
   pgTable,
+  primaryKey,
   text,
+  timestamp,
 } from 'void/schema-pg';
 import type { InstrumentType, Market } from '../src/market/types.ts';
 
@@ -63,5 +66,76 @@ export const chartNote = userData.table('chart_note', {
   drawings: jsonb('drawings').$type<unknown[]>().notNull(),
   symbol: text('symbol').primaryKey(),
 });
+
+// Out of that reach as well: it takes hours to collect, and some sources only have the latest day.
+export const marketData = pgSchema('market_data');
+
+/** What was collected: a day's report, a month's, or the latest state of a list. */
+export const collection = marketData.table(
+  'collection',
+  {
+    collectedAt: timestamp('collected_at', { withTimezone: true }).notNull().defaultNow(),
+    date: date('date').notNull(),
+    report: text('report').notNull(),
+    /** 0 on a day the market was closed. */
+    rowCount: integer('row_count').notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.report, table.date] })],
+);
+
+/** Prices as they traded, with nothing adjusted. */
+export const dailyPrice = marketData.table(
+  'daily_price',
+  {
+    close: doublePrecision('close').notNull(),
+    date: date('date').notNull(),
+    high: doublePrecision('high').notNull(),
+    low: doublePrecision('low').notNull(),
+    open: doublePrecision('open').notNull(),
+    symbol: text('symbol').notNull(),
+    turnover: doublePrecision('turnover').notNull(),
+    volume: doublePrecision('volume').notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.symbol, table.date] })],
+);
+
+/** Net shares each kind of institution bought. */
+export const institutionFlow = marketData.table(
+  'institution_flow',
+  {
+    date: date('date').notNull(),
+    dealer: doublePrecision('dealer').notNull(),
+    foreign: doublePrecision('foreign').notNull(),
+    symbol: text('symbol').notNull(),
+    trust: doublePrecision('trust').notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.symbol, table.date] })],
+);
+
+/** Shares bought on margin and sold short at the end of the day, in lots of 1,000. */
+export const marginBalance = marketData.table(
+  'margin_balance',
+  {
+    date: date('date').notNull(),
+    margin: integer('margin').notNull(),
+    marginLimit: doublePrecision('margin_limit').notNull(),
+    offset: integer('offset').notNull(),
+    short: integer('short').notNull(),
+    symbol: text('symbol').notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.symbol, table.date] })],
+);
+
+/** What a price before `date` is multiplied by to compare with one from then on. */
+export const priceAdjustment = marketData.table(
+  'price_adjustment',
+  {
+    date: date('date').notNull(),
+    factor: doublePrecision('factor').notNull(),
+    reason: text('reason').notNull(),
+    symbol: text('symbol').notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.symbol, table.date, table.reason] })],
+);
 
 export default { chartNote, instrument, layout, quote, watchlist };
