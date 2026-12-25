@@ -59,5 +59,7 @@ export interface BarsQuery {
   instrument: Instrument;
   /** Whether older prices are lowered by the dividends paid since. */
   isAdjusted?: boolean;
+  /** The exchange's own days by their date, to take the place of those the source leaves out. */
+  officialDays?: Map<number, Bar>;
   timeframe: Timeframe;
 }

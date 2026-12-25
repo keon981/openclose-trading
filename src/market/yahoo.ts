@@ -3,7 +3,7 @@ import type { ChartResultArray } from 'yahoo-finance2/modules/chart';
 import type { Quote } from 'yahoo-finance2/modules/quote';
 import { alignToSession, mergeBars, startOfPeriod, type TradingPeriod } from './bars.ts';
 import { scaleBar } from './dividends.ts';
-import { getMinutesPerDay, getTradingDate } from './sessions.ts';
+import { getMinutesPerDay, getTradingDate, type TradingCalendar } from './sessions.ts';
 import type {
   Bar,
   BarsQuery,
@@ -16,6 +16,8 @@ import type {
 } from './types.ts';
 
 export type YahooClient = InstanceType<typeof YahooFinance>;
+
+type YahooDay = ChartResultArray['quotes'][number];
 
 interface IntervalRule {
   interval: '1d' | '1h' | '1m' | '1mo' | '1wk' | '5m' | '15m' | '30m';
@@ -46,8 +48,9 @@ const INTERVAL_RULES: Record<Timeframe, IntervalRule> = {
 };
 
 /**
- * Yahoo leaves months out of its monthly futures bars, and adjusts a week or month as a whole when
- * a dividend falls within it. Both are built from the daily bars.
+ * Yahoo leaves months out of its monthly futures bars, adjusts a week or month as a whole when a
+ * dividend falls within it, and leaves a day it has no prices for out of the week and the month,
+ * which for Taiwan can be filled in. All of these are built from the daily bars.
  */
 const getIntervalRule = (
   market: Market,
@@ -56,7 +59,8 @@ const getIntervalRule = (
 ): IntervalRule => {
   const rule = INTERVAL_RULES[timeframe];
   const isBuiltFromDays =
-    (isAdjusted && rule.unit !== undefined) || (market === 'futures' && timeframe === '1M');
+    (rule.unit !== undefined && (isAdjusted || market === 'tw')) ||
+    (market === 'futures' && timeframe === '1M');
   return isBuiltFromDays ? { ...rule, interval: '1d' } : rule;
 };
 
@@ -112,11 +116,41 @@ const readTradingPeriods = (meta: ChartResultArray['meta']): TradingPeriod[] => 
 };
 
 /** What a day's prices are multiplied by to take out the dividends paid since. */
-const getDividendFactor = ({
-  adjclose,
-  close,
-}: Pick<ChartResultArray['quotes'][number], 'adjclose' | 'close'>): number =>
+const getDividendFactor = ({ adjclose, close }: Pick<YahooDay, 'adjclose' | 'close'>): number =>
   adjclose && close ? adjclose / close : 1;
+
+/** A day without prices, or with the last one repeated as if there had been no trading. */
+const isEmptyDay = ({ close, high, low, open, volume }: YahooDay): boolean =>
+  open === null || high === null || low === null || close === null || (!volume && high === low);
+
+/**
+ * Yahoo has no prices for a day now and then, at times for the whole market. The exchange's take
+ * their place, scaled by the splits and dividends since as the day beside them is.
+ */
+const fillDays = (
+  { events, quotes }: ChartResultArray,
+  officialDays: Map<number, Bar>,
+  calendar: TradingCalendar,
+): YahooDay[] => {
+  const getDate = ({ date }: Pick<YahooDay, 'date'>): number =>
+    getTradingDate(date.getTime(), calendar);
+  const exDates = new Set([...(events?.dividends ?? []), ...(events?.splits ?? [])].map(getDate));
+  return quotes.map((quote, index) => {
+    const official = officialDays.get(getDate(quote));
+    if (!official || !isEmptyDay(quote)) {
+      return quote;
+    }
+    const before = quotes.slice(0, index).findLast((day) => !isEmptyDay(day));
+    const next = quotes.slice(index + 1).find((day) => !isEmptyDay(day));
+    // What is paid out on the next day still counts for this one, as it does for the day before.
+    const beside = next && !exDates.has(getDate(next)) ? next : (before ?? next);
+    const known = beside && officialDays.get(getDate(beside));
+    const scale = known && beside.close ? beside.close / known.close : 1;
+    const { close, high, low, open, volume } = scaleBar(official, scale);
+    const adjclose = close * (beside ? getDividendFactor(beside) : 1);
+    return { adjclose, close, date: quote.date, high, low, open, volume };
+  });
+};
 
 export const toBars = (
   { meta, quotes }: ChartResultArray,
@@ -176,7 +210,7 @@ const isEmptyRange = (error: unknown): boolean =>
  */
 export const fetchYahooBars = async (
   client: YahooClient,
-  { before, countBack, instrument, isAdjusted = false, timeframe }: BarsQuery,
+  { before, countBack, instrument, isAdjusted = false, officialDays, timeframe }: BarsQuery,
   now = Date.now(),
 ): Promise<Bar[]> => {
   const rule = getIntervalRule(instrument.market, timeframe, isAdjusted);
@@ -195,7 +229,9 @@ export const fetchYahooBars = async (
         // Without an end the answer includes the bar now forming.
         ...(before === undefined && to === now ? {} : { period2: new Date(to) }),
       });
-      bars = toBars(chart, instrument, timeframe, isAdjusted);
+      const quotes =
+        officialDays && rule.unit ? fillDays(chart, officialDays, instrument) : chart.quotes;
+      bars = toBars({ ...chart, quotes }, instrument, timeframe, isAdjusted);
     } catch (error) {
       if (!isEmptyRange(error)) {
         throw error;
