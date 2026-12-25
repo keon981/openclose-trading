@@ -8,6 +8,7 @@ import {
   type Timeframe,
 } from '../market/types.ts';
 import { unwrap } from '../rpc/envelope.ts';
+import { isAdjusted } from './adjustment-switch.ts';
 import { toSymbolInfo } from './market-rules.ts';
 
 interface BarsRange extends BarsSubscription {
@@ -41,7 +42,11 @@ const TYPE_NAMES: Record<InstrumentType, string> = {
 const fetchBars = async ({ signal, ...query }: BarsRange): Promise<Bar[]> =>
   unwrap(
     await fetch('/api/get-bars', {
-      query: { ...query, timeframe: query.timeframe as Timeframe },
+      query: {
+        ...query,
+        isAdjusted: String(isAdjusted()),
+        timeframe: query.timeframe as Timeframe,
+      },
       signal,
     }),
   );

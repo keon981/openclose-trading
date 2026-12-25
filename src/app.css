@@ -19,6 +19,12 @@ body {
   color: var(--tcw-green);
 }
 
+/* A switch of ours on the status bar, pressed as the chart's own are. */
+:root .tcw-status-host-btn[aria-pressed='true'] {
+  color: var(--tcw-accent);
+  font-weight: var(--tcw-weight-strong);
+}
+
 /* The name `WatchlistNames` puts after each code. */
 :root .tcw-watchlist-ticker {
   flex-wrap: nowrap;

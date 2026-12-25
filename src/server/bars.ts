@@ -1,44 +1,37 @@
 import { fetchBinanceBars } from '../market/binance.ts';
+import { adjustIntradayBars, paysDividends } from '../market/dividends.ts';
 import type { Bar, BarsQuery } from '../market/types.ts';
-import { createYahooClient, fetchYahooBars } from '../market/yahoo.ts';
-
-interface CacheEntry {
-  bars: Bar[];
-  expiresAt: number;
-}
+import { createYahooClient, fetchDividendFactors, fetchYahooBars } from '../market/yahoo.ts';
+import { createCache } from './cache.ts';
 
 /** The newest bars keep moving; older pages do not. */
 const LATEST_TTL = 3000;
 const HISTORY_TTL = 10 * 60_000;
-const MAX_ENTRIES = 200;
 
-const cache = new Map<string, CacheEntry>();
+const rememberBars = createCache<Bar[]>(200);
+const rememberFactors = createCache<Map<number, number>>(50);
 
-const remember = (key: string, bars: Bar[], ttl: number): void => {
-  const now = Date.now();
-  for (const [stale, { expiresAt }] of cache) {
-    if (expiresAt <= now) {
-      cache.delete(stale);
-    }
+const fetchBars = async (query: BarsQuery): Promise<Bar[]> => {
+  const { instrument, isAdjusted, timeframe } = query;
+  if (instrument.market === 'crypto') {
+    return fetchBinanceBars(query);
   }
-  if (cache.size >= MAX_ENTRIES) {
-    const [oldest] = cache.keys();
-    cache.delete(oldest);
+  const client = createYahooClient();
+  if (!isAdjusted || timeframe === '1d' || timeframe === '1w' || timeframe === '1M') {
+    return fetchYahooBars(client, query);
   }
-  cache.set(key, { bars, expiresAt: now + ttl });
+  const [bars, factors] = await Promise.all([
+    fetchYahooBars(client, query),
+    rememberFactors(instrument.id, HISTORY_TTL, () => fetchDividendFactors(client, instrument)),
+  ]);
+  return adjustIntradayBars(bars, factors, instrument);
 };
 
 export const loadBars = async (query: BarsQuery): Promise<Bar[]> => {
   const { before, countBack, instrument, timeframe } = query;
-  const key = [instrument.id, timeframe, countBack, before ?? 'latest'].join('|');
-  const cached = cache.get(key);
-  if (cached && cached.expiresAt > Date.now()) {
-    return cached.bars;
-  }
-  const bars =
-    instrument.market === 'crypto'
-      ? await fetchBinanceBars(query)
-      : await fetchYahooBars(createYahooClient(), query);
-  remember(key, bars, before === undefined ? LATEST_TTL : HISTORY_TTL);
-  return bars;
+  const isAdjusted = query.isAdjusted && paysDividends(instrument);
+  const key = [instrument.id, timeframe, countBack, before ?? 'latest', isAdjusted].join('|');
+  return rememberBars(key, before === undefined ? LATEST_TTL : HISTORY_TTL, () =>
+    fetchBars({ ...query, isAdjusted }),
+  );
 };

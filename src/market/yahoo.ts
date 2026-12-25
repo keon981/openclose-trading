@@ -2,6 +2,7 @@ import YahooFinance from 'yahoo-finance2';
 import type { ChartResultArray } from 'yahoo-finance2/modules/chart';
 import type { Quote } from 'yahoo-finance2/modules/quote';
 import { alignToSession, mergeBars, startOfPeriod, type TradingPeriod } from './bars.ts';
+import { scaleBar } from './dividends.ts';
 import { getMinutesPerDay, getTradingDate } from './sessions.ts';
 import type {
   Bar,
@@ -44,11 +45,20 @@ const INTERVAL_RULES: Record<Timeframe, IntervalRule> = {
   '30m': { interval: '30m', maxAge: 59 * DAY, maxSpan: 59 * DAY, width: 30 * MINUTE },
 };
 
-/** Yahoo leaves months out of its monthly futures bars, so those are built from the daily ones. */
-const getIntervalRule = (market: Market, timeframe: Timeframe): IntervalRule =>
-  market === 'futures' && timeframe === '1M'
-    ? { ...INTERVAL_RULES['1M'], interval: '1d' }
-    : INTERVAL_RULES[timeframe];
+/**
+ * Yahoo leaves months out of its monthly futures bars, and adjusts a week or month as a whole when
+ * a dividend falls within it. Both are built from the daily bars.
+ */
+const getIntervalRule = (
+  market: Market,
+  timeframe: Timeframe,
+  isAdjusted: boolean,
+): IntervalRule => {
+  const rule = INTERVAL_RULES[timeframe];
+  const isBuiltFromDays =
+    (isAdjusted && rule.unit !== undefined) || (market === 'futures' && timeframe === '1M');
+  return isBuiltFromDays ? { ...rule, interval: '1d' } : rule;
+};
 
 /** Room for weekends and the longest holidays. */
 const HOLIDAY_SLACK = 12 * DAY;
@@ -101,15 +111,23 @@ const readTradingPeriods = (meta: ChartResultArray['meta']): TradingPeriod[] => 
     : [];
 };
 
+/** What a day's prices are multiplied by to take out the dividends paid since. */
+const getDividendFactor = ({
+  adjclose,
+  close,
+}: Pick<ChartResultArray['quotes'][number], 'adjclose' | 'close'>): number =>
+  adjclose && close ? adjclose / close : 1;
+
 export const toBars = (
   { meta, quotes }: ChartResultArray,
   instrument: Pick<Instrument, 'market' | 'timeZone' | 'type'>,
   timeframe: Timeframe,
+  isAdjusted = false,
 ): Bar[] => {
-  const { unit, width } = getIntervalRule(instrument.market, timeframe);
+  const { unit, width } = getIntervalRule(instrument.market, timeframe, isAdjusted);
   const periods = readTradingPeriods(meta);
 
-  const bars = quotes.flatMap(({ close, date, high, low, open, volume }, index) => {
+  const bars = quotes.flatMap(({ adjclose, close, date, high, low, open, volume }, index) => {
     if (open === null || high === null || low === null) {
       return [];
     }
@@ -123,7 +141,7 @@ export const toBars = (
       return [];
     }
     const time = date.getTime();
-    return {
+    const bar = {
       close: price,
       high: Math.max(high, price),
       low: Math.min(low, price),
@@ -133,6 +151,7 @@ export const toBars = (
         : alignToSession(time, width, periods),
       volume: volume ?? 0,
     };
+    return isAdjusted && unit ? scaleBar(bar, getDividendFactor({ adjclose, close })) : bar;
   });
   return mergeBars(bars);
 };
@@ -157,10 +176,10 @@ const isEmptyRange = (error: unknown): boolean =>
  */
 export const fetchYahooBars = async (
   client: YahooClient,
-  { before, countBack, instrument, timeframe }: BarsQuery,
+  { before, countBack, instrument, isAdjusted = false, timeframe }: BarsQuery,
   now = Date.now(),
 ): Promise<Bar[]> => {
-  const rule = getIntervalRule(instrument.market, timeframe);
+  const rule = getIntervalRule(instrument.market, timeframe, isAdjusted);
   const oldest = Math.max(0, now - rule.maxAge);
   let span = Math.min(estimateSpan(instrument, rule, countBack), rule.maxSpan);
   let to = before ?? now;
@@ -176,7 +195,7 @@ export const fetchYahooBars = async (
         // Without an end the answer includes the bar now forming.
         ...(before === undefined && to === now ? {} : { period2: new Date(to) }),
       });
-      bars = toBars(chart, instrument, timeframe);
+      bars = toBars(chart, instrument, timeframe, isAdjusted);
     } catch (error) {
       if (!isEmptyRange(error)) {
         throw error;
@@ -190,6 +209,25 @@ export const fetchYahooBars = async (
     span = Math.min(span * 4, rule.maxSpan);
   }
   return [];
+};
+
+/** The dividend factor of each trading day intraday bars can reach back to. */
+export const fetchDividendFactors = async (
+  client: YahooClient,
+  instrument: Instrument,
+  now = Date.now(),
+): Promise<Map<number, number>> => {
+  const { quotes } = await client.chart(instrument.sourceSymbol, {
+    interval: '1d',
+    period1: new Date(now - INTERVAL_RULES['1h'].maxAge),
+  });
+  return new Map(
+    quotes.flatMap((quote) =>
+      quote.close && quote.adjclose
+        ? [[getTradingDate(quote.date.getTime(), instrument), getDividendFactor(quote)]]
+        : [],
+    ),
+  );
 };
 
 export const toQuoteSnapshot = (

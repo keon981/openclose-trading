@@ -5,8 +5,11 @@ import type { Quote } from '../fate/views.ts';
 import { isNewestBarComplete } from '../market/sessions.ts';
 import { TIMEFRAMES, type Timeframe } from '../market/types.ts';
 import type { StoredLayoutSummary } from '../rpc/personal-data.ts';
+import { addAdjustmentSwitch } from './adjustment-switch.ts';
 import { readNotes, writeNotes } from './chart-notes.ts';
 import { createDataFeed, type MarketFeed } from './data-feed.ts';
+import { syncEvents } from './event-marks.ts';
+import { followInstrument } from './follow-instrument.ts';
 import { kdIndicator } from './kd-indicator.ts';
 import { fetchNotes, layoutStorage, saveNotes } from './layout-storage.ts';
 import { maIndicator } from './ma-indicator.ts';
@@ -110,20 +113,11 @@ const syncMarketRules = (
     }
     chart.setSessionPhase(quote?.isMarketClosed ? 'closed' : null);
   };
-  const apply = async (next: string): Promise<void> => {
-    const instrument = await feed.findInstrument(next);
-    if (instrument && chart.getSymbol() === next) {
-      chart.setMarket(getMarketConfig(instrument));
-      chart.setSymbolName(instrument.name);
-      showDay(next);
-    }
-  };
-  const start = (next: string): void => {
-    apply(next).catch((error: unknown) => console.error(`Rules of ${next} failed:`, error));
-  };
-
-  chart.on('symbolChange', ({ payload }) => start(payload.symbol));
-  start(symbol);
+  followInstrument(chart, feed, symbol, (instrument) => {
+    chart.setMarket(getMarketConfig(instrument));
+    chart.setSymbolName(instrument.name);
+    showDay(instrument.id);
+  });
   return showDay;
 };
 
@@ -207,6 +201,8 @@ export const createMarketWidget = (
   syncTheme(widget, isLight);
   syncNotes(chart, symbol);
   const showDay = syncMarketRules(chart, feed, quotes, symbol);
+  syncEvents(widget, feed, symbol);
+  addAdjustmentSwitch(widget, feed, symbol);
   chart.on('dataUpdate', ({ payload }) => {
     if (payload.kind === 'bars') {
       colorLastPrice(chart);

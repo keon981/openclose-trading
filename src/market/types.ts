@@ -56,5 +56,7 @@ export interface BarsQuery {
   before?: number;
   countBack: number;
   instrument: Instrument;
+  /** Whether older prices are lowered by the dividends paid since. */
+  isAdjusted?: boolean;
   timeframe: Timeframe;
 }

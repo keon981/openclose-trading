@@ -9,6 +9,7 @@ export const GET = defineHandler.withValidator({
   query: z.object({
     before: z.coerce.number().int().optional(),
     countBack: z.coerce.number().int().min(1).max(5000),
+    isAdjusted: z.stringbool().optional(),
     symbol: z.string().min(1),
     timeframe: z.enum(TIMEFRAMES),
   }),

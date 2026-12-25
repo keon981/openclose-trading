@@ -90,6 +90,32 @@ describe('toBars', () => {
   });
 });
 
+describe('toBars with dividends taken out', () => {
+  const chart = toChart(
+    [
+      toRow('2026-12-08T01:00:00Z', { adjclose: 9, close: 10 }),
+      toRow('2026-12-10T01:00:00Z', { adjclose: 10, close: 10 }),
+      toRow('2026-12-11T01:00:00Z', { close: null }),
+    ],
+    { regularMarketPrice: 11 },
+  );
+
+  it('should scale the prices of a day, but not its volume', () => {
+    const [bar] = toBars(chart, STOCK, '1d', true);
+    expect([bar.open, bar.high, bar.low, bar.close, bar.volume]).toEqual([9.9, 10.8, 8.1, 9, 100]);
+  });
+
+  it('should build a week from its adjusted days', () => {
+    const bars = toBars(chart, STOCK, '1w', true);
+    expect(bars).toHaveLength(1);
+    expect(bars[0]).toMatchObject({ close: 11, low: 8.1, open: 9.9, volume: 300 });
+  });
+
+  it('should leave the prices alone unless asked', () => {
+    expect(toBars(chart, STOCK, '1d')[0].close).toBe(10);
+  });
+});
+
 describe('fetchYahooBars', () => {
   const NOW = Date.parse('2026-12-24T06:00:00Z');
   const query = { countBack: 2, instrument: STOCK, timeframe: '1d' } as const;
