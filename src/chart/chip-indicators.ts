@@ -5,7 +5,7 @@ import type {
   IndicatorValue,
 } from '@tradecanvas/chart';
 import { fetch } from 'void/client';
-import type { ChipDay } from '../market/chips.ts';
+import { findInvestor, getNet, type ChipDay } from '../market/chips.ts';
 import { unwrap } from '../rpc/envelope.ts';
 import { DailyIndicator, type DaysSource } from './daily-indicator.ts';
 import { FALL_COLOR, RISE_COLOR } from './theme.ts';
@@ -15,23 +15,21 @@ const CHIPS = { id: 'chips', label: '籌碼' };
 export const fetchChipDays = async (symbol: string, signal?: AbortSignal): Promise<ChipDay[]> =>
   unwrap(await fetch('/api/list-chip-days', { query: { symbol }, signal }));
 
+export const findChipSource = ({ symbol }: IndicatorConfig): DaysSource => {
+  const hasChips = symbol?.currency === 'TWD' && (symbol.type === 'stock' || symbol.type === 'etf');
+  return hasChips ? { key: symbol.symbol } : { note: '只有台股的個股與 ETF 有籌碼資料' };
+};
+
 /** Of the Taiwan stock on the chart. */
 abstract class ChipIndicator extends DailyIndicator<ChipDay> {
   protected override fetchDays(symbol: string): Promise<ChipDay[]> {
     return fetchChipDays(symbol);
   }
 
-  protected override findSource({ symbol }: IndicatorConfig): DaysSource {
-    const hasChips =
-      symbol?.currency === 'TWD' && (symbol.type === 'stock' || symbol.type === 'etf');
-    return hasChips ? { key: symbol.symbol } : { note: '只有台股的個股與 ETF 有籌碼資料' };
+  protected override findSource(config: IndicatorConfig): DaysSource {
+    return findChipSource(config);
   }
 }
-
-const sumOf = (values: (number | null)[]): number | undefined => {
-  const known = values.filter((value) => value !== null);
-  return known.length > 0 ? known.reduce((sum, value) => sum + value, 0) : undefined;
-};
 
 class InstitutionFlowIndicator extends ChipIndicator {
   override descriptor: IndicatorDescriptor = {
@@ -55,25 +53,9 @@ class InstitutionFlowIndicator extends ChipIndicator {
     return String(params.investor);
   }
 
-  protected override readPoint(
-    days: ChipDay[],
-    { params: { investor } }: IndicatorConfig,
-  ): IndicatorValue | null {
-    const net = sumOf(
-      days.flatMap(({ dealer, foreign, trust }) => {
-        switch (investor) {
-          case '外資':
-            return [foreign];
-          case '投信':
-            return [trust];
-          case '自營商':
-            return [dealer];
-          default:
-            return [foreign, trust, dealer];
-        }
-      }),
-    );
-    return net === undefined ? null : { net };
+  protected override readPoint(days: ChipDay[], { params }: IndicatorConfig): IndicatorValue {
+    const investor = findInvestor(params.investor);
+    return { net: Math.round(days.reduce((sum, day) => sum + getNet(day, investor), 0)) };
   }
 }
 

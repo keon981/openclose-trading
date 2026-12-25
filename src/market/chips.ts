@@ -1,21 +1,45 @@
 import type { HolderDistribution } from './fundamentals.ts';
 
-/** A day of a Taiwan stock's chips, in lots of 1,000 shares; null where a report has no row for it. */
+/** A trading day of a Taiwan stock's chips, in lots of 1,000 shares. */
 export interface ChipDay {
   date: string;
-  dealer: number | null;
-  foreign: number | null;
+  dealer: number;
+  foreign: number;
+  /** Null for a day the margin report leaves it out of. */
   margin: number | null;
   short: number | null;
-  trust: number | null;
+  trust: number;
 }
 
-/** How many days in a row it was bought, or sold as a negative number, up to the last. */
-export const countStreak = (nets: number[]): number => {
-  const sign = Math.sign(nets.at(-1) ?? 0);
-  const start = nets.findLastIndex((net) => Math.sign(net) !== sign);
-  return sign * (nets.length - 1 - start);
+export type ChipInvestor = 'dealer' | 'foreign' | 'total' | 'trust';
+
+/** Whose trades the exchanges report, and the three together. */
+export const CHIP_INVESTORS: { id: ChipInvestor; name: string }[] = [
+  { id: 'foreign', name: '外資' },
+  { id: 'trust', name: '投信' },
+  { id: 'dealer', name: '自營商' },
+  { id: 'total', name: '三大法人' },
+];
+
+export const findInvestor = (name: unknown): ChipInvestor =>
+  CHIP_INVESTORS.find((investor) => investor.name === name)?.id ?? 'total';
+
+/** The lots an investor bought in a day, less those it sold. */
+export const getNet = (day: ChipDay, investor: ChipInvestor): number =>
+  investor === 'total' ? day.dealer + day.foreign + day.trust : day[investor];
+
+/** How many days in a row it was bought, or sold as a negative number, up to each of the days. */
+export const listStreaks = (nets: number[]): number[] => {
+  let streak = 0;
+  return nets.map((net) => {
+    const sign = Math.sign(net);
+    streak = sign === Math.sign(streak) ? streak + sign : sign;
+    return streak;
+  });
 };
+
+/** The streak that lasts up to the last day. */
+export const countStreak = (nets: number[]): number => listStreaks(nets).at(-1) ?? 0;
 
 /** The holders of a size of holding, at the end of the newest week. */
 export interface HolderGroup {

@@ -3,7 +3,13 @@ import { fetch } from 'void/client';
 import { Button } from '#components/ui/button';
 import { TableBody, TableCell, TableHead, TableHeader, TableRow } from '#components/ui/table';
 import { fetchChipDays } from '../chart/chip-indicators.ts';
-import { countStreak, groupHolders, type ChipDay } from '../market/chips.ts';
+import {
+  CHIP_INVESTORS,
+  countStreak,
+  getNet,
+  groupHolders,
+  type ChipDay,
+} from '../market/chips.ts';
 import type { HolderDistribution } from '../market/fundamentals.ts';
 import { unwrap } from '../rpc/envelope.ts';
 import { formatNumber, formatSigned, getTone } from './figures.ts';
@@ -13,14 +19,6 @@ import { PanelMessage } from './panel-message.tsx';
 import { SignedBars, SmallChart, ValueLine, type DatedValue } from './small-charts.tsx';
 import { useRequest } from './use-request.ts';
 
-type Investor = 'dealer' | 'foreign' | 'total' | 'trust';
-
-const INVESTORS: { id: Investor; name: string }[] = [
-  { id: 'foreign', name: '外資' },
-  { id: 'trust', name: '投信' },
-  { id: 'dealer', name: '自營商' },
-  { id: 'total', name: '三大法人' },
-];
 const PERIODS = [1, 5, 20, 60];
 const CHART_DAYS = 60;
 const TABLE_DAYS = 120;
@@ -30,13 +28,6 @@ const fetchHolderWeeks = async (
   signal: AbortSignal,
 ): Promise<HolderDistribution[]> =>
   unwrap(await fetch('/api/list-holder-weeks', { query: { symbol }, signal }));
-
-const getNet = (day: ChipDay, investor: Investor): number => {
-  const { dealer, foreign, trust } = day;
-  return investor === 'total'
-    ? (dealer ?? 0) + (foreign ?? 0) + (trust ?? 0)
-    : (day[investor] ?? 0);
-};
 
 const describeStreak = (streak: number): string => {
   if (streak === 0) {
@@ -61,14 +52,14 @@ function SummaryTable({ days }: { days: ChipDay[] }) {
         </TableRow>
       </TableHeader>
       <TableBody>
-        {INVESTORS.map(({ id, name }) => {
+        {CHIP_INVESTORS.map(({ id, name }) => {
           const nets = days.map((day) => getNet(day, id));
           const streak = countStreak(nets);
           return (
             <TableRow key={id}>
               <TableCell>{name}</TableCell>
               {PERIODS.map((period) => {
-                const net = nets.slice(-period).reduce((sum, value) => sum + value, 0);
+                const net = Math.round(nets.slice(-period).reduce((sum, value) => sum + value, 0));
                 return (
                   <TableCell className={getTone(net)} key={period}>
                     {formatSigned(net)}
@@ -122,7 +113,7 @@ function DaysTable({ days }: { days: ChipDay[] }) {
       <TableHeader>
         <TableRow>
           <TableHead>日期</TableHead>
-          {INVESTORS.map(({ id, name }) => (
+          {CHIP_INVESTORS.map(({ id, name }) => (
             <TableHead key={id}>{name}</TableHead>
           ))}
           <TableHead>融資餘額</TableHead>
@@ -140,8 +131,8 @@ function DaysTable({ days }: { days: ChipDay[] }) {
           return (
             <TableRow key={date}>
               <TableCell>{date.replaceAll('-', '/')}</TableCell>
-              {INVESTORS.map(({ id }) => {
-                const net = day.foreign === null ? null : getNet(day, id);
+              {CHIP_INVESTORS.map(({ id }) => {
+                const net = Math.round(getNet(day, id));
                 return (
                   <TableCell className={getTone(net)} key={id}>
                     {formatSigned(net)}
@@ -203,11 +194,14 @@ export function ChipsPanel({ onIndicatorAdd, symbol, theme }: TabProps) {
         <SummaryTable days={days} />
         {weeks?.length ? <HoldersTable weeks={weeks} /> : null}
         <div className="grid grid-cols-2 gap-3">
-          {INVESTORS.map(({ id, name }) => (
+          {CHIP_INVESTORS.map(({ id, name }) => (
             <SmallChart key={id} title={`${name}買賣超（張）`}>
               <SignedBars
                 name="買賣超"
-                points={shown.map((day) => ({ date: day.date, value: getNet(day, id) }))}
+                points={shown.map((day) => ({
+                  date: day.date,
+                  value: Math.round(getNet(day, id)),
+                }))}
                 theme={theme}
               />
             </SmallChart>
