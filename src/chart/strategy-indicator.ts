@@ -37,6 +37,8 @@ export interface StrategyPlan {
   draw?: (backtest: Backtest) => IndicatorDrawing[];
   /** What its plots are drawn from, bar by bar. */
   lines?: Record<string, Column>;
+  /** What to know about the results. */
+  note?: string;
   /** What its plots are coloured and broken by. Kept apart: an alert is offered on every line. */
   looks?: Record<string, Column>;
   palette?: string[];
@@ -48,8 +50,11 @@ export interface StrategyDefinition<Own extends Inputs = Inputs> extends Pick<
 > {
   /** The script's own signs for its entries, by what the orders are called. */
   bubbles?: Record<string, OrderMark['bubble']>;
+  /** For one that loads something of its own: the chart is what calculates it again. */
+  connect?: IndicatorPlugin['connect'];
   inputs: Own;
-  plan(bars: DataSeries, inputs: InputsOf<Own>, config: IndicatorConfig): StrategyPlan;
+  /** Null until what it needs is in. */
+  plan(bars: DataSeries, inputs: InputsOf<Own>, config: IndicatorConfig): StrategyPlan | null;
 }
 
 const STRATEGIES = { id: 'strategies', label: '策略' };
@@ -159,6 +164,7 @@ const readRules = (
 
 /** A strategy on the chart: traded over the bars loaded, its orders marked as TradingView does. */
 class StrategyIndicator extends IndicatorBase {
+  readonly connect: IndicatorPlugin['connect'];
   override descriptor: IndicatorDescriptor;
 
   constructor(
@@ -167,6 +173,7 @@ class StrategyIndicator extends IndicatorBase {
   ) {
     super();
     const { defaultStyle, fills, id, inputs, name, plots = [], shortName } = definition;
+    this.connect = definition.connect;
     this.descriptor = {
       alertConditions: FILLS,
       category: STRATEGIES,
@@ -190,12 +197,16 @@ class StrategyIndicator extends IndicatorBase {
     const values = new IndicatorValueMap();
     const { instanceId, interval, symbol } = config;
     const last = bars.at(-1);
+    const empty = { series: bars.map(() => null), values };
     if (!last || !symbol?.symbol || !interval) {
-      return { series: bars.map(() => null), values };
+      return empty;
     }
     const inputs = { ...this.descriptor.defaultConfig, ...config.params };
     const plan = this.definition.plan(bars, inputs as InputsOf<Inputs>, config);
-    const { decide, draw, lines = {}, looks = {}, palette } = plan;
+    if (!plan) {
+      return { ...empty, pending: true };
+    }
+    const { decide, draw, lines = {}, looks = {}, note, palette } = plan;
     const rules = readRules(inputs as unknown as Properties, symbol);
     const backtest = runBacktest(bars, decide, rules);
     this.store.publish({
@@ -204,9 +215,11 @@ class StrategyIndicator extends IndicatorBase {
       capital: rules.capital,
       currency: symbol.currency ?? '',
       from: bars[0].time,
+      hasDividends: symbol.type === 'stock' || symbol.type === 'etf',
       instanceId,
       lastClose: last.close,
       name: this.definition.name,
+      note,
       symbol: symbol.symbol,
       timeframe: interval,
       timeZone: getCalendarZone(config),

@@ -7,9 +7,13 @@ export interface StrategyResult {
   capital: number;
   currency: string;
   from: number;
+  /** Whether its prices fall as dividends are paid out, unless the chart adjusts them. */
+  hasDividends: boolean;
   instanceId: string;
   lastClose: number;
   name: string;
+  /** What to know about the results. */
+  note?: string;
   symbol: string;
   timeframe: string;
   timeZone: string;

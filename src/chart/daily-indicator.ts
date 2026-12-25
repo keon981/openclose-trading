@@ -11,19 +11,12 @@ import {
 } from '@tradecanvas/chart';
 import { groupDays, isIntraday } from '../market/bars.ts';
 import { getTradingDate } from '../market/sessions.ts';
-
-interface LoadedDays<Day> {
-  days: Day[];
-  loadedAt: number;
-}
+import { DayLoader } from './day-loader.ts';
 
 /** What to load, or what to say when there is nothing to. */
 export type DaysSource = { key: string } | { note: string };
 
-/** The day's reports come out one after another through the evening. */
-const STALE_AFTER = 10 * 60_000;
-
-const writeNote = (
+export const writeNote = (
   text: string,
   position: IndicatorTablePosition = 'middle-center',
 ): IndicatorTableDrawing => ({
@@ -34,15 +27,21 @@ const writeNote = (
   rows: 1,
 });
 
+/** The date of the bar that starts at `time`, or the first one of its week or month. */
+export const getBarDate = (
+  time: number,
+  { exchangeTimeZone = 'Asia/Taipei', interval, symbol }: IndicatorConfig,
+): number =>
+  isIntraday(interval)
+    ? getTradingDate(time, { timeZone: exchangeTimeZone, type: symbol?.type })
+    : time;
+
 /** An indicator of what is only known day by day, which it loads by itself. */
 export abstract class DailyIndicator<Day extends { date: string }> extends IndicatorBase {
-  private readonly hosts = new Set<IndicatorPluginHost>();
-  private readonly loaded = new Map<string, LoadedDays<Day>>();
-  private readonly loading = new Map<string, Set<IndicatorConfig>>();
+  private readonly loader = new DayLoader<Day>((key) => this.fetchDays(key));
 
   connect(host: IndicatorPluginHost): () => void {
-    this.hosts.add(host);
-    return () => this.hosts.delete(host);
+    return this.loader.connect(host);
   }
 
   override calculate(bars: DataSeries, config: IndicatorConfig): IndicatorOutput {
@@ -55,7 +54,7 @@ export abstract class DailyIndicator<Day extends { date: string }> extends Indic
     if ('note' in source) {
       return { ...empty, drawings: [writeNote(source.note)] };
     }
-    const days = this.readDays(source.key, config);
+    const days = this.loader.read(source.key, config);
     if (!days) {
       return { ...empty, pending: true };
     }
@@ -63,15 +62,10 @@ export abstract class DailyIndicator<Day extends { date: string }> extends Indic
       return { ...empty, drawings: [writeNote('還沒有資料')] };
     }
 
-    const calendar = {
-      timeZone: config.exchangeTimeZone ?? 'Asia/Taipei',
-      type: config.symbol.type,
-    };
     const groups = groupDays(days, config.interval);
     const series = bars.map(({ time }) => {
-      const date = isIntraday(config.interval) ? getTradingDate(time, calendar) : time;
-      const group = groups.get(date);
-      const point = group ? this.readPoint(group, config) : null;
+      const covered = groups.get(getBarDate(time, config));
+      const point = covered ? this.readPoint(covered, config) : null;
       if (point) {
         values.set(time, point);
       }
@@ -89,36 +83,4 @@ export abstract class DailyIndicator<Day extends { date: string }> extends Indic
 
   /** What a bar shows of the days it covers, which come in order and are at least one. */
   protected abstract readPoint(days: Day[], config: IndicatorConfig): IndicatorValue | null;
-
-  private readDays(key: string, config: IndicatorConfig): Day[] | undefined {
-    const known = this.loaded.get(key);
-    if (known && Date.now() - known.loadedAt < STALE_AFTER) {
-      return known.days;
-    }
-    const waiting = this.loading.get(key);
-    if (waiting) {
-      waiting.add(config);
-    } else {
-      this.loading.set(key, new Set([config]));
-      void this.loadDays(key);
-    }
-    return known?.days;
-  }
-
-  private async loadDays(key: string): Promise<void> {
-    let days = this.loaded.get(key)?.days ?? [];
-    try {
-      days = await this.fetchDays(key);
-    } catch (error) {
-      console.error(`The days of ${key} failed:`, error);
-    }
-    this.loaded.set(key, { days, loadedAt: Date.now() });
-    const waiting = this.loading.get(key) ?? [];
-    this.loading.delete(key);
-    for (const config of waiting) {
-      for (const host of this.hosts) {
-        host.recompute(config);
-      }
-    }
-  }
 }

@@ -121,9 +121,18 @@ export const getMinutesPerDay = (instrument: TradedInstrument): number => {
   return lengths.reduce((sum, length) => sum + (length > 0 ? length : length + DAY_MINUTES), 0);
 };
 
+/** Making one takes 50 times as long as using it, and a long chart asks for the date of every bar. */
+const dateFormats = new Map<string, Intl.DateTimeFormat>();
+
+const getDateFormat = (timeZone: string): Intl.DateTimeFormat => {
+  const format = dateFormats.get(timeZone) ?? new Intl.DateTimeFormat('en-CA', { timeZone });
+  dateFormats.set(timeZone, format);
+  return format;
+};
+
 /** The date of the trading day a moment belongs to, as 00:00 UTC of that date. */
 export const getTradingDate = (time: number, { timeZone, type }: TradingCalendar): number => {
-  const [year, month, day] = new Intl.DateTimeFormat('en-CA', { timeZone })
+  const [year, month, day] = getDateFormat(timeZone)
     .format(time + (type === 'futures' ? FUTURES_DAY_SHIFT : 0))
     .split('-')
     .map(Number);

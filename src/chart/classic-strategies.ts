@@ -20,7 +20,7 @@ import {
 type Line = (number | undefined)[];
 
 /** When to go long and short, and when to leave either without turning round. */
-interface Signals {
+export interface Signals {
   leaveLong?: boolean[];
   leaveShort?: boolean[];
   lines?: Record<string, Line>;
@@ -188,7 +188,7 @@ const RULES: ClassicStrategy[] = [
 
 const DIRECTIONS = { both: '多空都做', long: '只做多', short: '只做空' };
 
-const COMMON_INPUTS = {
+export const COMMON_INPUTS = {
   direction: { default: DIRECTIONS.both, label: '方向', options: Object.values(DIRECTIONS) },
   takeProfit: { default: '0', kind: 'text', label: '停利 %（0＝不設）' },
   stopLoss: { default: '0', kind: 'text', label: '停損 %（0＝不設）' },
@@ -202,7 +202,7 @@ const COMMON_INPUTS = {
   }),
 } satisfies Record<string, DefinedIndicatorInput>;
 
-const plan = (
+export const planTrades = (
   bars: DataSeries,
   { leaveLong, leaveShort, lines, long, short }: Signals,
   inputs: Record<'direction' | 'from' | 'stopLoss' | 'takeProfit' | 'to', string>,
@@ -244,6 +244,6 @@ export const CLASSIC_STRATEGIES = RULES.map(
     ...descriptor,
     inputs: { ...inputs, ...COMMON_INPUTS },
     plan: (bars, values, { params }) =>
-      plan(bars, read(getColumns(bars), { ...values, ...params }), values),
+      planTrades(bars, read(getColumns(bars), { ...values, ...params }), values),
   }),
 );

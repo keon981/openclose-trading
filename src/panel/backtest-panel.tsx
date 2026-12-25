@@ -11,6 +11,7 @@ import {
 } from '#components/ui/select';
 import { Spinner } from '#components/ui/spinner';
 import { ToggleGroup, ToggleGroupItem } from '#components/ui/toggle-group';
+import { isAdjusted } from '../chart/adjustment-switch.ts';
 import type { StrategyResult } from '../chart/backtest-store.ts';
 import { STRATEGIES } from '../chart/strategies.ts';
 import { BacktestReport } from './backtest-report.tsx';
@@ -79,9 +80,24 @@ function StrategySelect({
   );
 }
 
-const describeSpan = ({ bars, from, timeframe, timeZone, to }: StrategyResult): string => {
+/** What the results are of. */
+const describeSpan = ({
+  bars,
+  from,
+  hasDividends,
+  note,
+  timeframe,
+  timeZone,
+  to,
+}: StrategyResult): string => {
   const format = new Intl.DateTimeFormat('zh-TW', { dateStyle: 'short', timeZone });
-  return `${timeframe}，${format.format(from)}–${format.format(to)}，${formatNumber(bars)} 根 K 線`;
+  return [
+    timeframe,
+    `${format.format(from)}–${format.format(to)}`,
+    `${formatNumber(bars)} 根 K 線`,
+    ...(hasDividends ? [isAdjusted() ? '已還原除權息' : '未還原除權息'] : []),
+    ...(note ? [note] : []),
+  ].join('，');
 };
 
 /** What the strategies on the chart would have made of the bars it has loaded. */
