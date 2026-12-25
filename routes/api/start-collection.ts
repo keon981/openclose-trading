@@ -1,7 +1,7 @@
 import { defineHandler } from 'void';
 import { MarketCollector } from '../../durable-objects/market-collector.ts';
 import { succeed, type Envelope } from '../../src/rpc/envelope.ts';
-import { countMissingReports } from '../../src/server/collection.ts';
+import { countMissingReports } from '../../src/server/collection/exchange-jobs.ts';
 
 export interface CollectionStatus {
   /** Daily reports not in yet; the first two years take a few hours to come in. */

@@ -11,6 +11,8 @@ import {
   text,
   timestamp,
 } from 'void/schema-pg';
+import type { FuturesSession, Investor, PositionKind } from '../src/market/derivatives.ts';
+import type { ScreenCondition } from '../src/market/screening.ts';
 import type { InstrumentType, Market } from '../src/market/types.ts';
 
 export const instrument = pgTable('instrument', {
@@ -65,6 +67,13 @@ export const chartNote = userData.table('chart_note', {
   alerts: jsonb('alerts').$type<unknown[]>().notNull(),
   drawings: jsonb('drawings').$type<unknown[]>().notNull(),
   symbol: text('symbol').primaryKey(),
+});
+
+/** A set of conditions to pick stocks by. */
+export const screen = userData.table('screen', {
+  conditions: jsonb('conditions').$type<ScreenCondition[]>().notNull(),
+  id: text('id').primaryKey(),
+  name: text('name').notNull(),
 });
 
 // Out of that reach as well: it takes hours to collect, and some sources only have the latest day.
@@ -137,5 +146,127 @@ export const priceAdjustment = marketData.table(
   },
   (table) => [primaryKey({ columns: [table.symbol, table.date, table.reason] })],
 );
+
+/** Ratios at the close of the newest day. */
+export const valuation = marketData.table('valuation', {
+  date: date('date').notNull(),
+  dividendYield: doublePrecision('dividend_yield'),
+  pbRatio: doublePrecision('pb_ratio'),
+  peRatio: doublePrecision('pe_ratio'),
+  symbol: text('symbol').primaryKey(),
+});
+
+/** In thousands of dollars, with its changes in percent. */
+export const monthlyRevenue = marketData.table(
+  'monthly_revenue',
+  {
+    changeCumulative: doublePrecision('change_cumulative'),
+    changeMonth: doublePrecision('change_month'),
+    changeYear: doublePrecision('change_year'),
+    industry: text('industry').notNull(),
+    month: date('month').notNull(),
+    revenue: doublePrecision('revenue').notNull(),
+    symbol: text('symbol').notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.symbol, table.month] })],
+);
+
+/** Holders and their share in percent at the end of a week, by size of holding, smallest first. */
+export const holderDistribution = marketData.table(
+  'holder_distribution',
+  {
+    date: date('date').notNull(),
+    holders: integer('holders').array().notNull(),
+    percents: doublePrecision('percents').array().notNull(),
+    symbol: text('symbol').notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.symbol, table.date] })],
+);
+
+/** What a stock can be picked by, worked out from everything above. */
+export const screenMetric = marketData.table('screen_metric', {
+  metrics: jsonb('metrics').$type<Record<string, number | null>>().notNull(),
+  symbol: text('symbol').primaryKey(),
+});
+
+export const futuresPrice = marketData.table(
+  'futures_price',
+  {
+    close: doublePrecision('close').notNull(),
+    contract: text('contract').notNull(),
+    date: date('date').notNull(),
+    high: doublePrecision('high').notNull(),
+    low: doublePrecision('low').notNull(),
+    open: doublePrecision('open').notNull(),
+    openInterest: integer('open_interest'),
+    product: text('product').notNull(),
+    session: text('session').$type<FuturesSession>().notNull(),
+    settlement: doublePrecision('settlement'),
+    volume: integer('volume').notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.product, table.date, table.contract, table.session] })],
+);
+
+/** What the institutions hold of index futures and options: contracts, and thousands of dollars. */
+export const institutionPosition = marketData.table(
+  'institution_position',
+  {
+    date: date('date').notNull(),
+    investor: text('investor').$type<Investor>().notNull(),
+    kind: text('kind').$type<PositionKind>().notNull(),
+    longAmount: doublePrecision('long_amount').notNull(),
+    longContracts: integer('long_contracts').notNull(),
+    product: text('product').notNull(),
+    shortAmount: doublePrecision('short_amount').notNull(),
+    shortContracts: integer('short_contracts').notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.product, table.kind, table.date, table.investor] })],
+);
+
+export const largeTraderPosition = marketData.table(
+  'large_trader_position',
+  {
+    contract: text('contract').notNull(),
+    date: date('date').notNull(),
+    isInstitutional: boolean('is_institutional').notNull(),
+    openInterest: integer('open_interest').notNull(),
+    product: text('product').notNull(),
+    top10Long: integer('top10_long').notNull(),
+    top10Short: integer('top10_short').notNull(),
+    top5Long: integer('top5_long').notNull(),
+    top5Short: integer('top5_short').notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.product, table.date, table.contract, table.isInstitutional] }),
+  ],
+);
+
+export const optionPrice = marketData.table(
+  'option_price',
+  {
+    ask: doublePrecision('ask'),
+    bid: doublePrecision('bid'),
+    close: doublePrecision('close'),
+    contract: text('contract').notNull(),
+    date: date('date').notNull(),
+    delta: doublePrecision('delta'),
+    expiresOn: date('expires_on'),
+    openInterest: integer('open_interest').notNull(),
+    settlement: doublePrecision('settlement'),
+    side: text('side').$type<'call' | 'put'>().notNull(),
+    strike: doublePrecision('strike').notNull(),
+    volume: integer('volume').notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.date, table.contract, table.strike, table.side] })],
+);
+
+/** Of the index options, by volume and by open interest. */
+export const putCallRatio = marketData.table('put_call_ratio', {
+  callOpenInterest: integer('call_open_interest').notNull(),
+  callVolume: integer('call_volume').notNull(),
+  date: date('date').primaryKey(),
+  putOpenInterest: integer('put_open_interest').notNull(),
+  putVolume: integer('put_volume').notNull(),
+});
 
 export default { chartNote, instrument, layout, quote, watchlist };
