@@ -148,8 +148,10 @@ bars.
 ## Known limits
 
 - Yahoo's Taiwan prices are 20 minutes late. The status bar shows the delay of each symbol.
-- Yahoo has no TPEx index, and no 1-hour bars of Taiwan stocks for 2026-04-20. Its prices of 0050
-  before 2014 leave out the split of 2025.
+- Yahoo has no TPEx index, and no 1-hour bars of Taiwan stocks for 2026-04-20.
+- Yahoo leaves some prices from before a split or a capital reduction as they were, such as those of
+  0052 and 0053, and of 0050 before 2014. A backtest takes the gap for a real loss or gain.
+  [The list](docs/research/data-sources.md) has the others.
 - Taiwan futures have daily, weekly and monthly bars only. They follow the nearest contract, and the
   gap at each rollover is left in.
 - TDCC's list of holders and TAIFEX's options and large traders cover the newest week or day only.
