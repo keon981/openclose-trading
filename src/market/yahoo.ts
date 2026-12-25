@@ -119,9 +119,9 @@ const readTradingPeriods = (meta: ChartResultArray['meta']): TradingPeriod[] => 
 const getDividendFactor = ({ adjclose, close }: Pick<YahooDay, 'adjclose' | 'close'>): number =>
   adjclose && close ? adjclose / close : 1;
 
-/** A day without prices, or with the last one repeated as if there had been no trading. */
+/** A day without all its prices, or with the last one repeated as if there had been no trading. */
 const isEmptyDay = ({ close, high, low, open, volume }: YahooDay): boolean =>
-  open === null || high === null || low === null || close === null || (!volume && high === low);
+  !open || high === null || low === null || close === null || (!volume && high === low);
 
 /**
  * Yahoo has no prices for a day now and then, at times for the whole market. The exchange's take
@@ -162,7 +162,8 @@ export const toBars = (
   const periods = readTradingPeriods(meta);
 
   const bars = quotes.flatMap(({ adjclose, close, date, high, low, open, volume }, index) => {
-    if (open === null || high === null || low === null) {
+    // An open it does not have can also come as 0.
+    if (!open || high === null || low === null) {
       return [];
     }
     // On a day without trading Yahoo repeats the last price; an index never has a volume.

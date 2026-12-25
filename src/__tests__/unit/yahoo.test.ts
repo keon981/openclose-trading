@@ -49,6 +49,17 @@ describe('toBars', () => {
     expect(toBars(chart, STOCK, '1d').map(({ time }) => time)).toEqual([Date.UTC(2026, 11, 23)]);
   });
 
+  it('should drop a day that comes with an open of 0, and keep the prices below it', () => {
+    const oil = { close: -37.63, high: 17.85, low: -40.32, open: -14 };
+    const chart = toChart([
+      toRow('2026-12-22T01:00:00Z', { open: 0 }),
+      toRow('2026-12-23T01:00:00Z'),
+      toRow('2026-12-24T01:00:00Z', oil),
+    ]);
+    expect(toBars(chart, STOCK, '1d').map(({ open }) => open)).toEqual([11, -14]);
+    expect(toBars(chart, STOCK, '1w')).toMatchObject([{ low: -40.32, open: 11 }]);
+  });
+
   it('should keep a flat minute without volume', () => {
     const chart = toChart([toRow('2026-12-24T01:00:00Z', FLAT), toRow('2026-12-24T01:01:00Z')]);
     expect(toBars(chart, STOCK, '1m')).toHaveLength(2);
@@ -208,6 +219,11 @@ describe('the days Yahoo leaves out', () => {
   it('should fill in a day of trading that comes as one without', async () => {
     const flat = toRow('2026-12-21T01:00:00Z', FLAT);
     expect((await load([FRIDAY, flat, TUESDAY]))[1].close).toBe(93.15);
+  });
+
+  it('should fill in a day that comes without its open alone', async () => {
+    const [, monday] = await load([FRIDAY, toRow('2026-12-21T01:00:00Z', { open: 0 }), TUESDAY]);
+    expect(monday.open).toBe(91.5);
   });
 
   it('should have them in their week', async () => {
