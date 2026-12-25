@@ -1,0 +1,82 @@
+import { computePriceLimits, priceStepAt } from '@tradecanvas/chart';
+import { describe, expect, it } from 'vite-plus/test';
+import { getMarketConfig, toSymbolInfo } from '../../chart/market-rules.ts';
+import type { Instrument } from '../../market/types.ts';
+
+const TAIWAN_STOCK: Instrument = {
+  currency: 'TWD',
+  delayMinutes: 20,
+  exchange: 'TWSE',
+  id: '2330',
+  market: 'tw',
+  minTick: 0.01,
+  name: '台積電',
+  sourceSymbol: '2330.TW',
+  timeZone: 'Asia/Taipei',
+  type: 'stock',
+};
+
+const CRYPTO: Instrument = {
+  currency: 'USDT',
+  delayMinutes: 0,
+  exchange: 'Binance',
+  id: 'PEPEUSDT',
+  market: 'crypto',
+  minTick: 1e-8,
+  name: 'PEPE / USDT',
+  sourceSymbol: 'PEPEUSDT',
+  timeZone: 'UTC',
+  type: 'crypto',
+};
+
+describe('getMarketConfig', () => {
+  it("should round a stock's limits inwards to the price step, as the exchange does", () => {
+    // The example of the exchange's own trading rules.
+    expect(computePriceLimits(40.6, getMarketConfig(TAIWAN_STOCK))).toMatchObject({
+      ceiling: 44.65,
+      floor: 36.55,
+    });
+    expect(computePriceLimits(2065, getMarketConfig(TAIWAN_STOCK))).toMatchObject({
+      ceiling: 2270,
+      floor: 1860,
+    });
+  });
+
+  it('should widen the price step with the price', () => {
+    const config = getMarketConfig(TAIWAN_STOCK);
+    const steps = [9.99, 10, 50, 100, 500, 1000].map((price) => priceStepAt(price, config));
+    expect(steps).toEqual([0.01, 0.05, 0.1, 0.5, 1, 5]);
+  });
+
+  it('should give a fund its own steps and no limits', () => {
+    const config = getMarketConfig({ ...TAIWAN_STOCK, id: '0050', type: 'etf' });
+    expect(computePriceLimits(89.25, config)).toBeNull();
+    expect(priceStepAt(49.99, config)).toBe(0.01);
+    expect(priceStepAt(50, config)).toBe(0.05);
+  });
+
+  it('should read the decimals from the tick, however small', () => {
+    expect(getMarketConfig(CRYPTO).pricePrecision).toBe(8);
+    expect(getMarketConfig({ ...CRYPTO, minTick: 0.25 }).pricePrecision).toBe(2);
+    expect(getMarketConfig({ ...CRYPTO, minTick: 1 }).pricePrecision).toBe(0);
+  });
+});
+
+describe('toSymbolInfo', () => {
+  it('should carry the delay and the trading hours', () => {
+    expect(toSymbolInfo(TAIWAN_STOCK)).toMatchObject({
+      delayMinutes: 20,
+      description: '台積電',
+      sessions: [{ days: [1, 2, 3, 4, 5], end: '13:30', start: '09:00' }],
+      symbol: '2330',
+    });
+  });
+
+  it('should leave the hours out for a market that never closes', () => {
+    expect(toSymbolInfo(CRYPTO)).not.toHaveProperty('sessions');
+  });
+
+  it('should name the decimals of the smallest tick', () => {
+    expect(toSymbolInfo(CRYPTO).pricePrecision).toBe(8);
+  });
+});

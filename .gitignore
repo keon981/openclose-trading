@@ -1,0 +1,13 @@
+.env
+.env.*
+.cloudflare/
+.fate/
+.void/
+.void-wrangler.jsonc
+.wrangler/
+node_modules/
+coverage/
+dist/
+tsconfig.tsbuildinfo
+vite.config.ts.timestamp-*
+.DS_Store

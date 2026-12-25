@@ -1,0 +1,47 @@
+{
+  "name": "market-watch",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "vp build",
+    "db:generate": "void db generate",
+    "db:migrate": "void db migrate",
+    "dev": "vp dev",
+    "fate:generate": "vp exec fate generate",
+    "prepare:void": "void prepare",
+    "test:all": "vp check && vp test"
+  },
+  "dependencies": {
+    "@nkzw/fate": "3.5.1",
+    "@tradecanvas/chart": "3.17.1",
+    "@void/react": "1.19.1",
+    "drizzle-orm": "0.45.4",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-error-boundary": "^6.1.7",
+    "react-fate": "3.5.1",
+    "void": "1.19.1",
+    "void-fate": "3.5.1",
+    "yahoo-finance2": "4.1.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "5.20261217.1",
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.4.0",
+    "oxc-transform-react": "^0.164.0",
+    "tailwindcss": "^4.3.5",
+    "vite": "catalog:",
+    "vite-plus": "catalog:",
+    "vitest": "catalog:"
+  },
+  "engines": {
+    "node": "^24.22.0 || >=26.12.0",
+    "pnpm": ">=11.0.0"
+  },
+  "packageManager": "pnpm@12.30.1"
+}

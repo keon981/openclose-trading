@@ -1,0 +1,44 @@
+{
+  "version": 1,
+  "source": {
+    "durable_objects": {
+      "bindings": [
+        {
+          "class_name": "VoidLiveStreamDurableObject",
+          "name": "VOID_LIVE"
+        }
+      ]
+    },
+    "migrations": [
+      {
+        "new_sqlite_classes": ["VoidLiveStreamDurableObject"],
+        "tag": "live-v1"
+      }
+    ]
+  },
+  "resolved": {
+    "durable_objects": {
+      "bindings": [
+        {
+          "class_name": "VoidLiveStreamDurableObject",
+          "name": "VOID_LIVE"
+        },
+        {
+          "name": "QUOTE_GATEWAY",
+          "class_name": "QuoteGatewayDurableObject"
+        }
+      ]
+    },
+    "migrations": [
+      {
+        "new_sqlite_classes": ["VoidLiveStreamDurableObject"],
+        "tag": "live-v1"
+      },
+      {
+        "tag": "void-durable-quote-gateway-v1",
+        "new_sqlite_classes": ["QuoteGatewayDurableObject"]
+      }
+    ]
+  },
+  "text": "{\n  \"durable_objects\": {\n    \"bindings\": [\n      {\n        \"class_name\": \"VoidLiveStreamDurableObject\",\n        \"name\": \"VOID_LIVE\"\n      },\n      {\n        \"name\": \"QUOTE_GATEWAY\",\n        \"class_name\": \"QuoteGatewayDurableObject\"\n      }\n    ]\n  },\n  \"migrations\": [\n    {\n      \"new_sqlite_classes\": [\n        \"VoidLiveStreamDurableObject\"\n      ],\n      \"tag\": \"live-v1\"\n    },\n    {\n      \"tag\": \"void-durable-quote-gateway-v1\",\n      \"new_sqlite_classes\": [\n        \"QuoteGatewayDurableObject\"\n      ]\n    }\n  ]\n}\n"
+}

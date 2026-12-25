@@ -1,0 +1,1 @@
+ALTER TABLE "quote" ADD COLUMN "is_market_closed" boolean;

@@ -1,0 +1,79 @@
+@import 'tailwindcss';
+
+html,
+body {
+  height: 100%;
+  overflow: hidden;
+}
+
+/* The chart takes its colours from its theme; its panels need telling that a rise is red. */
+:root
+  :is(.tcw-watchlist-move, .tcw-watchlist-change, .tcw-datawin-value, .tcw-syminfo-change).tcw-up,
+:root .tcw-ss-chg[data-tone='up'] {
+  color: var(--tcw-red);
+}
+
+:root
+  :is(.tcw-watchlist-move, .tcw-watchlist-change, .tcw-datawin-value, .tcw-syminfo-change).tcw-down,
+:root .tcw-ss-chg[data-tone='down'] {
+  color: var(--tcw-green);
+}
+
+/* The name `WatchlistNames` puts after each code. */
+:root .tcw-watchlist-ticker {
+  flex-wrap: nowrap;
+}
+
+.tcw-watchlist-ticker .tcw-watchlist-base {
+  flex: none;
+}
+
+.tcw-watchlist-ticker::after {
+  flex: 1;
+  margin-inline-start: 6px;
+  min-width: 0;
+  opacity: 0.65;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* The settings of the moving averages: a row for each line, as TradingView lays them out. */
+:root .tcw-settings-section:has(option[value='VWMA']) {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: auto minmax(0, 5fr) minmax(0, 4fr) minmax(0, 3fr) auto;
+
+  .tcw-settings-row {
+    border: 0;
+    padding: 0;
+    position: relative;
+  }
+
+  .tcw-settings-row:has(.tcw-toggle) {
+    flex-direction: row-reverse;
+    gap: 8px;
+    justify-content: flex-end;
+  }
+
+  .tcw-settings-row:not(:has(.tcw-toggle)) .tcw-settings-label {
+    @apply sr-only;
+  }
+
+  .tcw-indi-input {
+    width: 100%;
+  }
+
+  /* After the last line in use comes one that is not: turning it on brings the next. */
+  .tcw-settings-row:has(.tcw-toggle:not(.tcw-on)):not(:has(~ * .tcw-on))
+    ~ .tcw-settings-row:has(.tcw-toggle),
+  .tcw-settings-row:has(.tcw-toggle:not(.tcw-on)):not(:has(~ * .tcw-on))
+    ~ .tcw-settings-row:has(.tcw-toggle)
+    ~ * {
+    display: none;
+  }
+}
+
+/* That row has each line's switch and colour: the style tab's own would say otherwise. */
+:root .tcw-indi-plot[data-plot^='MA'] :is(.tcw-indi-color, [type='checkbox']) {
+  display: none;
+}

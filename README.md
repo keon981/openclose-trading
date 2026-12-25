@@ -1,0 +1,115 @@
+# Market Watch
+
+A charting app for one person on one computer: Taiwan and US stocks, US futures and crypto in a
+TradingView-style interface. It runs locally and needs no API keys.
+
+The plan and the research behind it are in [`docs/`](docs/plan.md) (Traditional Chinese).
+
+## Requirements
+
+- [Vite+](https://viteplus.dev) (`vp`), with Node.js 24.22+ or 26.12+
+- PostgreSQL 18
+
+## Setup
+
+1. Start PostgreSQL. `run` starts it until the next restart of the computer; `start` instead of
+   `run` also starts it at every login.
+
+   ```sh
+   brew services run postgresql@18
+   ```
+
+2. Create the database.
+
+   ```sh
+   createdb market_watch
+   ```
+
+3. Create `.env` with its address. Do not add a `.env.example`: Void reads it, and
+   `fate generate` fails.
+
+   ```sh
+   DATABASE_URL=postgresql://<user>@127.0.0.1:5432/market_watch?sslmode=disable
+   ```
+
+4. Install, create the tables and start.
+
+   ```sh
+   vp install
+   vp run db:migrate
+   vp dev
+   ```
+
+The app is at <http://localhost:6001>. The first start fetches the symbol lists before the page has
+any prices to show.
+
+## Commands
+
+| Command                | What it does                                                  |
+| ---------------------- | ------------------------------------------------------------- |
+| `vp dev`               | Starts the app                                                |
+| `vp check`             | Checks format, lint rules and types                           |
+| `vp test`              | Runs the unit tests                                           |
+| `vp run db:generate`   | Writes a migration after a change to `db/schema.ts`           |
+| `vp run db:migrate`    | Applies the migrations                                        |
+| `vp run fate:generate` | Regenerates the fate client after a change to `src/fate/`     |
+| `vp run prepare:void`  | Regenerates Void's types after a change to the routes or `db` |
+
+`void db reset` empties the `public` schema without asking. The symbol lists and quotes in it come
+back by themselves. Watchlists, layouts, drawings and alerts are in the `user_data` schema, which a
+reset leaves alone.
+
+## Data flow
+
+```
+Quotes   Yahoo / Binance -> quote gateway (polls) -> PostgreSQL -> fate live event (SSE)
+         -> quote bridge -> watchlist and the last bar of the chart
+Bars     chart -> GET /api/get-bars -> cache, or Yahoo / Binance
+Search   chart -> GET /api/search-symbols -> symbol lists in PostgreSQL, and Yahoo for the US
+Own data watchlists -> fate mutations; layouts, drawings and alerts -> /api/* -> user_data
+```
+
+- **Quote gateway** (`durable-objects/quote-gateway.ts`): the only place that asks for quotes. A
+  page leases the symbols it shows for 90 seconds and renews every 30. While a lease runs, the
+  gateway polls Binance every 3 seconds and Yahoo every 15, skips closed markets, and backs off
+  after a failure. Several open tabs share the same polls.
+- **Market adapters** (`src/market/`): turn each source's symbols, times and prices into one model.
+  A new source for a market means a new adapter here and nothing else.
+- **RPC routes** (`routes/api/`): named after what they do. Each answers `{ ok, data }` or
+  `{ ok, error }`; the HTTP status only says whether the request itself went through.
+
+| Source                                              | Used for                              | Called by               |
+| --------------------------------------------------- | ------------------------------------- | ----------------------- |
+| Yahoo Finance through `yahoo-finance2` (unofficial) | Bars and quotes of stocks and futures | `src/market/yahoo.ts`   |
+| `data-api.binance.vision`                           | Bars, quotes and symbols of crypto    | `src/market/binance.ts` |
+| `openapi.twse.com.tw`, `www.tpex.org.tw/openapi`    | Codes and Chinese names, once a day   | `src/market/catalog.ts` |
+
+## Layout
+
+| Path                 | Contents                                                            |
+| -------------------- | ------------------------------------------------------------------- |
+| `pages/`             | The one page, rendered in the browser only                          |
+| `src/chart/`         | The TradeCanvas widget, its data feed, market rules, own indicators |
+| `src/fate/`          | Entities and mutations that fate serves                             |
+| `src/market/`        | Market adapters, trading hours, symbol lists; no framework code     |
+| `src/rpc/`           | The envelope and the schemas both sides share                       |
+| `src/server/`        | Database access behind the routes                                   |
+| `src/__tests__/unit` | Unit tests                                                          |
+
+## Known limits
+
+- Yahoo's Taiwan prices are 20 minutes late. The status bar shows the delay of each symbol.
+- Yahoo has no TPEx index, and no Taiwan futures or options.
+- Intraday history ends where Yahoo's does: about 30 days of 1-minute bars, 60 days of 5 to 30
+  minutes, 730 days of 1 hour. On 30-minute bars that is about 360 of a Taiwan stock, too few for
+  a 233-bar EMA to settle.
+- Alerts are checked in the browser, for the symbol on the chart, while the page is open. One set to
+  go off once leaves the list after it did, at the next reload or change of symbol.
+- Daily price limits are drawn for common stocks only. The chart labels them `CE`, `FL` and `REF`.
+
+## Third-party code
+
+`src/chart/snr-zones.ts`, `snr-indicator.ts` and `snr-colors.ts` are a port of the TradingView
+script [Adaptive SNR & S/R Pro \[W.AIgo\]](https://tw.tradingview.com/script/CHcexwWm/) by
+win1081402, under the [Mozilla Public License 2.0](https://mozilla.org/MPL/2.0/). See
+[the notes on the port](docs/research/snr-indicator.md).

@@ -1,0 +1,42 @@
+packages:
+  - .
+
+allowBuilds:
+  '@swc/core': true
+  better-sqlite3: false
+  esbuild: true
+  sharp: true
+  workerd: true
+
+catalog:
+  vite: npm:@voidzero-dev/vite-plus-core@8.4.4001
+  vite-plus: 1.11.1
+  vitest: 5.1.2
+
+minimumReleaseAgeExcludePrune: true
+minimumReleaseAgeExclude:
+  - '@nkzw/*'
+  - '@void/*'
+  - '@voidzero-dev/*'
+  - void
+  - vite-plus
+  - '@vitejs/plugin-react@6.4.0'
+  - react-fate@3.5.1
+  - void-fate@3.5.1
+
+onlyBuiltDependencies:
+  - '@tailwindcss/oxide'
+  - esbuild
+  - msgpackr-extract
+  - sharp
+  - workerd
+
+overrides:
+  '@cloudflare/workers-types': 5.20261217.1
+  better-auth: 1.7.31
+  drizzle-orm: 0.45.4
+  kysely: 0.29.10
+  vite: 'catalog:'
+  vitest: 'catalog:'
+  'vite:peer': '*'
+  'vitest:peer': '*'
