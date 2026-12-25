@@ -1,3 +1,4 @@
+import { readFuturesSource } from './taiwan-futures.ts';
 import type { Bar, Instrument } from './types.ts';
 
 export interface TradingHours {
@@ -14,6 +15,10 @@ export interface TradingCalendar {
   /** The instrument's type: only that of futures matters. */
   type?: string;
 }
+
+/** `sourceSymbol` only matters to Taiwan's futures, some of which are of the day session alone. */
+type TradedInstrument = Partial<Pick<Instrument, 'sourceSymbol'>> &
+  Pick<Instrument, 'market' | 'timeZone'>;
 
 interface NewestBarContext {
   calendar: TradingCalendar;
@@ -33,22 +38,28 @@ const FUTURES_DAY_SHIFT = 6 * 60 * MINUTE;
 /** How long after the source's own delay its last prices may still come in. */
 const SETTLE_MINUTES = 5;
 
-/** The regular trading hours in the instrument's time zone, or null when it trades around the clock. */
+/** The regular trading sessions in the instrument's time zone; none when it trades around the clock. */
 export const getTradingHours = ({
   market,
+  sourceSymbol = '',
   timeZone,
-}: Pick<Instrument, 'market' | 'timeZone'>): TradingHours | null => {
+}: TradedInstrument): TradingHours[] => {
   switch (market) {
     case 'crypto':
-      return null;
+      return [];
     case 'futures':
-      return { days: [0, 1, 2, 3, 4], end: '17:00', start: '18:00' };
+      return [{ days: [0, 1, 2, 3, 4], end: '17:00', start: '18:00' }];
+    case 'taifex': {
+      const day = { days: MONDAY_TO_FRIDAY, end: '13:45', start: '08:45' };
+      const night = { days: MONDAY_TO_FRIDAY, end: '05:00', start: '15:00' };
+      return readFuturesSource({ sourceSymbol }).isDaySession ? [day] : [day, night];
+    }
     case 'tw':
-      return { days: MONDAY_TO_FRIDAY, end: '13:30', start: '09:00' };
+      return [{ days: MONDAY_TO_FRIDAY, end: '13:30', start: '09:00' }];
     case 'us':
       return timeZone === 'America/Chicago'
-        ? { days: MONDAY_TO_FRIDAY, end: '15:15', start: '08:30' }
-        : { days: MONDAY_TO_FRIDAY, end: '16:00', start: '09:30' };
+        ? [{ days: MONDAY_TO_FRIDAY, end: '15:15', start: '08:30' }]
+        : [{ days: MONDAY_TO_FRIDAY, end: '16:00', start: '09:30' }];
   }
 };
 
@@ -73,28 +84,27 @@ const getLocalClock = (time: number, timeZone: string): { day: number; minutes: 
   };
 };
 
-export const isInSession = (
-  instrument: Pick<Instrument, 'market' | 'timeZone'>,
-  time: number,
-): boolean => {
-  const hours = getTradingHours(instrument);
-  if (!hours) {
+export const isInSession = (instrument: TradedInstrument, time: number): boolean => {
+  const sessions = getTradingHours(instrument);
+  if (sessions.length === 0) {
     return true;
   }
   const { day, minutes } = getLocalClock(time, instrument.timeZone);
-  const start = toMinutes(hours.start);
-  const end = toMinutes(hours.end);
-  if (start < end) {
-    return hours.days.includes(day) && minutes >= start && minutes < end;
-  }
-  const openedToday = hours.days.includes(day) && minutes >= start;
-  const openedYesterday = hours.days.includes((day + 6) % 7) && minutes < end;
-  return openedToday || openedYesterday;
+  return sessions.some((session) => {
+    const start = toMinutes(session.start);
+    const end = toMinutes(session.end);
+    if (start < end) {
+      return session.days.includes(day) && minutes >= start && minutes < end;
+    }
+    const openedToday = session.days.includes(day) && minutes >= start;
+    const openedYesterday = session.days.includes((day + 6) % 7) && minutes < end;
+    return openedToday || openedYesterday;
+  });
 };
 
 /** Whether new prices may still arrive: the market is open, or its delayed prices are catching up. */
 export const expectsPrices = (
-  instrument: Pick<Instrument, 'delayMinutes' | 'market' | 'timeZone'>,
+  instrument: Pick<Instrument, 'delayMinutes'> & TradedInstrument,
   now: number,
 ): boolean => {
   const lag = instrument.delayMinutes + SETTLE_MINUTES;
@@ -102,13 +112,13 @@ export const expectsPrices = (
 };
 
 /** How many minutes a market trades on a day it opens. */
-export const getMinutesPerDay = (instrument: Pick<Instrument, 'market' | 'timeZone'>): number => {
-  const hours = getTradingHours(instrument);
-  if (!hours) {
+export const getMinutesPerDay = (instrument: TradedInstrument): number => {
+  const sessions = getTradingHours(instrument);
+  if (sessions.length === 0) {
     return DAY_MINUTES;
   }
-  const length = toMinutes(hours.end) - toMinutes(hours.start);
-  return length > 0 ? length : length + DAY_MINUTES;
+  const lengths = sessions.map(({ end, start }) => toMinutes(end) - toMinutes(start));
+  return lengths.reduce((sum, length) => sum + (length > 0 ? length : length + DAY_MINUTES), 0);
 };
 
 /** The date of the trading day a moment belongs to, as 00:00 UTC of that date. */

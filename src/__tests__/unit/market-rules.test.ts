@@ -1,6 +1,7 @@
 import { computePriceLimits, priceStepAt } from '@tradecanvas/chart';
 import { describe, expect, it } from 'vite-plus/test';
 import { getMarketConfig, getPriceStep, toSymbolInfo } from '../../chart/market-rules.ts';
+import { TAIWAN_FUTURES } from '../../market/taiwan-futures.ts';
 import type { Instrument } from '../../market/types.ts';
 
 const TAIWAN_STOCK: Instrument = {
@@ -70,6 +71,19 @@ describe('getMarketConfig', () => {
     expect(computePriceLimits(89.25, config)).toBeNull();
     expect(priceStepAt(49.99, config)).toBe(0.01);
     expect(priceStepAt(50, config)).toBe(0.05);
+  });
+
+  it('should know what a point of a futures contract is worth', () => {
+    const worth = TAIWAN_FUTURES.map((item) => [item.id, getMarketConfig(item).contractMultiplier]);
+    expect(Object.fromEntries(worth)).toMatchObject({
+      'EXF1!': 4000,
+      'FXF1!': 1000,
+      'MXF1!': 50,
+      'TMF1!': 10,
+      'TXF1!': 200,
+      'TXFD1!': 200,
+    });
+    expect(getMarketConfig(TAIWAN_STOCK).contractMultiplier).toBeUndefined();
   });
 
   it('should read the decimals from the tick, however small', () => {

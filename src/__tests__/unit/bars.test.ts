@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vite-plus/test';
-import { alignToSession, mergeBars, startOfPeriod } from '../../market/bars.ts';
+import {
+  alignToSession,
+  groupDays,
+  isIntraday,
+  mergeBars,
+  startOfPeriod,
+} from '../../market/bars.ts';
 import type { Bar } from '../../market/types.ts';
 
 const MINUTE = 60_000;
@@ -94,5 +100,52 @@ describe('mergeBars', () => {
 
   it('should return nothing for nothing', () => {
     expect(mergeBars([])).toEqual([]);
+  });
+});
+
+describe('isIntraday', () => {
+  it('should tell minutes and hours from days', () => {
+    expect(['1m', '30m', '1h'].every(isIntraday)).toBe(true);
+    expect(['1d', '1w'].some(isIntraday)).toBe(false);
+  });
+
+  it('should not take months for minutes', () => {
+    expect(isIntraday('1M')).toBe(false);
+  });
+
+  it('should count a chart without a timeframe as daily', () => {
+    expect(isIntraday(undefined)).toBe(false);
+  });
+});
+
+describe('groupDays', () => {
+  const days = ['2026-11-30', '2026-12-01', '2026-12-04', '2026-12-07'].map((date) => ({ date }));
+  const getDates = (groups: ReturnType<typeof groupDays>, bar: string): string[] | undefined =>
+    groups.get(Date.parse(bar))?.map(({ date }) => date);
+
+  it('should give each day a group of its own on a daily chart', () => {
+    const groups = groupDays(days, '1d');
+    expect(groups.size).toBe(4);
+    expect(getDates(groups, '2026-12-04')).toEqual(['2026-12-04']);
+  });
+
+  it('should gather a week under its Monday, across a change of month', () => {
+    const groups = groupDays(days, '1w');
+    expect(getDates(groups, '2026-11-30')).toEqual(['2026-11-30', '2026-12-01', '2026-12-04']);
+    expect(getDates(groups, '2026-12-07')).toEqual(['2026-12-07']);
+  });
+
+  it('should gather a month under its first day', () => {
+    const groups = groupDays(days, '1M');
+    expect(getDates(groups, '2026-11-01')).toEqual(['2026-11-30']);
+    expect(getDates(groups, '2026-12-01')).toEqual(['2026-12-01', '2026-12-04', '2026-12-07']);
+  });
+
+  it('should keep the days apart on an intraday chart, whose bars are looked up by date', () => {
+    expect(groupDays(days, '5m').size).toBe(4);
+  });
+
+  it('should have no groups without days', () => {
+    expect(groupDays([], '1w').size).toBe(0);
   });
 });

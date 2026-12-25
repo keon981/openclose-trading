@@ -7,6 +7,7 @@ import type { BacktestStore } from '../chart/backtest-store.ts';
 import { BacktestPanel } from './backtest-panel.tsx';
 import { ChipsPanel } from './chips-panel.tsx';
 import { CollectionNote } from './collection-note.tsx';
+import { DerivativesPanel } from './derivatives-panel.tsx';
 import { ScreenerPanel } from './screener-panel.tsx';
 
 export interface TabProps {
@@ -35,6 +36,7 @@ interface MarketPanelProps extends TabProps {
 const TABS = [
   { content: ScreenerPanel, id: 'screener', label: '選股' },
   { content: ChipsPanel, id: 'chips', label: '籌碼' },
+  { content: DerivativesPanel, id: 'derivatives', label: '期權' },
   { content: BacktestPanel, id: 'backtest', label: '回測' },
 ];
 

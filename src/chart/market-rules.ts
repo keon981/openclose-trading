@@ -1,5 +1,6 @@
 import type { MarketConfig, SymbolInfo } from '@tradecanvas/chart';
 import { getTradingHours } from '../market/sessions.ts';
+import { FUTURES_PRODUCTS, readFuturesSource } from '../market/taiwan-futures.ts';
 import type { Instrument } from '../market/types.ts';
 import { FALL_COLOR, RISE_COLOR } from './theme.ts';
 
@@ -70,13 +71,16 @@ export const getMarketConfig = (instrument: Instrument): MarketConfig => {
     pricePrecision: countDecimals(minTick),
     priceStep: minTick,
     timeZone,
-    type: market === 'crypto' || market === 'futures' ? market : 'stock',
+    type: type === 'crypto' || type === 'futures' ? type : 'stock',
     ...(market === 'tw' ? getTaiwanRules(type) : {}),
+    ...(market === 'taifex'
+      ? { contractMultiplier: FUTURES_PRODUCTS[readFuturesSource(instrument).product].pointValue }
+      : {}),
   };
 };
 
 export const toSymbolInfo = (instrument: Instrument): SymbolInfo => {
-  const hours = getTradingHours(instrument);
+  const sessions = getTradingHours(instrument);
   return {
     currency: instrument.currency,
     delayMinutes: instrument.delayMinutes,
@@ -87,6 +91,6 @@ export const toSymbolInfo = (instrument: Instrument): SymbolInfo => {
     symbol: instrument.id,
     timeZone: instrument.timeZone,
     type: instrument.type,
-    ...(hours ? { sessions: [hours] } : {}),
+    ...(sessions.length > 0 ? { sessions } : {}),
   };
 };

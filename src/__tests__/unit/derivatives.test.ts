@@ -34,6 +34,12 @@ describe('readFuturesPrices', () => {
     expect(FUTURES.every(({ close }) => close > 0)).toBe(true);
   });
 
+  test('rounds prices that the source writes with a tail', () => {
+    const [row] = MARKET_LISTS.futures as FuturesRows;
+    const [price] = readFuturesPrices([{ ...row, close: 2383.6001, settlement_price: 2916.3999 }]);
+    expect(price).toMatchObject({ close: 2383.6, settlement: 2916.4 });
+  });
+
   test('reads days from before there was a night session', () => {
     expect(FUTURES.filter(({ date }) => date === '2010-01-04')).toEqual([
       expect.objectContaining({ contract: '201001', session: 'day' }),

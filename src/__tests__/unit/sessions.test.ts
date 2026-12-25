@@ -11,6 +11,8 @@ const TAIWAN = { market: 'tw', timeZone: 'Asia/Taipei' } as const;
 const NEW_YORK = { market: 'us', timeZone: 'America/New_York' } as const;
 const CHICAGO = { market: 'us', timeZone: 'America/Chicago' } as const;
 const FUTURES = { market: 'futures', timeZone: 'America/New_York' } as const;
+const TAIFEX = { market: 'taifex', sourceSymbol: 'TX', timeZone: 'Asia/Taipei' } as const;
+const TAIFEX_DAY = { ...TAIFEX, sourceSymbol: 'TX:day' };
 const CRYPTO = { market: 'crypto', timeZone: 'UTC' } as const;
 
 describe('isInSession', () => {
@@ -33,6 +35,19 @@ describe('isInSession', () => {
     expect(isInSession(FUTURES, Date.parse('2026-12-21T03:00:00-05:00'))).toBe(true);
     expect(isInSession(FUTURES, Date.parse('2026-12-21T17:30:00-05:00'))).toBe(false);
     expect(isInSession(FUTURES, Date.parse('2026-12-18T17:00:00-05:00'))).toBe(false);
+  });
+
+  it("should open Taiwan's futures twice a day, the night into Saturday", () => {
+    expect(isInSession(TAIFEX, Date.parse('2026-12-24T08:45:00+08:00'))).toBe(true);
+    expect(isInSession(TAIFEX, Date.parse('2026-12-24T14:00:00+08:00'))).toBe(false);
+    expect(isInSession(TAIFEX, Date.parse('2026-12-24T15:00:00+08:00'))).toBe(true);
+    expect(isInSession(TAIFEX, Date.parse('2026-12-26T04:59:00+08:00'))).toBe(true);
+    expect(isInSession(TAIFEX, Date.parse('2026-12-28T04:59:00+08:00'))).toBe(false);
+  });
+
+  it('should leave the night to those that trade in it', () => {
+    expect(isInSession(TAIFEX_DAY, Date.parse('2026-12-24T09:00:00+08:00'))).toBe(true);
+    expect(isInSession(TAIFEX_DAY, Date.parse('2026-12-24T20:00:00+08:00'))).toBe(false);
   });
 
   it('should keep the weekend closed, except for crypto', () => {
@@ -68,6 +83,11 @@ describe('getMinutesPerDay', () => {
 
   it('should count a session that runs past midnight', () => {
     expect(getMinutesPerDay(FUTURES)).toBe(23 * 60);
+  });
+
+  it('should add up two sessions', () => {
+    expect(getMinutesPerDay(TAIFEX)).toBe(300 + 840);
+    expect(getMinutesPerDay(TAIFEX_DAY)).toBe(300);
   });
 
   it('should count the whole day for crypto', () => {

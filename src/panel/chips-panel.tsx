@@ -1,19 +1,16 @@
-import { BarChart, EquityCurveChart, type Theme } from '@tradecanvas/chart';
 import { PlusIcon } from 'lucide-react';
-import type { ReactNode } from 'react';
 import { fetch } from 'void/client';
 import { Button } from '#components/ui/button';
 import { TableBody, TableCell, TableHead, TableHeader, TableRow } from '#components/ui/table';
 import { fetchChipDays } from '../chart/chip-indicators.ts';
-import { FALL_COLOR, RISE_COLOR } from '../chart/theme.ts';
 import { countStreak, groupHolders, type ChipDay } from '../market/chips.ts';
 import type { HolderDistribution } from '../market/fundamentals.ts';
 import { unwrap } from '../rpc/envelope.ts';
 import { formatNumber, formatSigned, getTone } from './figures.ts';
 import { FiguresTable } from './figures-table.tsx';
-import { FinanceChart } from './finance-chart.tsx';
 import type { TabProps } from './market-panel.tsx';
 import { PanelMessage } from './panel-message.tsx';
+import { SignedBars, SmallChart, ValueLine, type DatedValue } from './small-charts.tsx';
 import { useRequest } from './use-request.ts';
 
 type Investor = 'dealer' | 'foreign' | 'total' | 'trust';
@@ -48,69 +45,8 @@ const describeStreak = (streak: number): string => {
   return streak > 0 ? `連買 ${streak} 日` : `連賣 ${-streak} 日`;
 };
 
-function SmallChart({ children, title }: { children: ReactNode; title: string }) {
-  return (
-    <figure className="flex h-36 flex-col gap-1">
-      <figcaption className="text-xs text-muted-foreground">{title}</figcaption>
-      <div className="min-h-0 flex-1">{children}</div>
-    </figure>
-  );
-}
-
-function FlowChart({
-  days,
-  investor,
-  theme,
-}: {
-  days: ChipDay[];
-  investor: Investor;
-  theme: Theme;
-}) {
-  return (
-    <FinanceChart
-      create={(container) =>
-        new BarChart(container, {
-          categories: days.map(({ date }) => date.slice(5).replace('-', '/')),
-          colorBySign: { negative: FALL_COLOR, positive: RISE_COLOR },
-          legend: false,
-          locale: 'zh-TW',
-          series: [{ name: '買賣超', values: days.map((day) => getNet(day, investor)) }],
-          theme,
-          valueFormat: formatSigned,
-        })
-      }
-    />
-  );
-}
-
-function BalanceChart({
-  days,
-  item,
-  theme,
-}: {
-  days: ChipDay[];
-  item: 'margin' | 'short';
-  theme: Theme;
-}) {
-  return (
-    <FinanceChart
-      create={(container) =>
-        new EquityCurveChart(container, {
-          data: days.flatMap((day) => {
-            const value = day[item];
-            return value === null ? [] : [{ time: Date.parse(day.date), value }];
-          }),
-          drawdown: false,
-          fillArea: false,
-          lineColor: theme.lineColor,
-          locale: 'zh-TW',
-          theme,
-          valueFormat: formatNumber,
-        })
-      }
-    />
-  );
-}
+const getBalances = (days: ChipDay[], item: 'margin' | 'short'): DatedValue[] =>
+  days.flatMap(({ date, [item]: value }) => (value === null ? [] : [{ date, value }]));
 
 function SummaryTable({ days }: { days: ChipDay[] }) {
   return (
@@ -269,14 +205,18 @@ export function ChipsPanel({ onIndicatorAdd, symbol, theme }: TabProps) {
         <div className="grid grid-cols-2 gap-3">
           {INVESTORS.map(({ id, name }) => (
             <SmallChart key={id} title={`${name}買賣超（張）`}>
-              <FlowChart days={shown} investor={id} theme={theme} />
+              <SignedBars
+                name="買賣超"
+                points={shown.map((day) => ({ date: day.date, value: getNet(day, id) }))}
+                theme={theme}
+              />
             </SmallChart>
           ))}
           <SmallChart title="融資餘額（張）">
-            <BalanceChart days={shown} item="margin" theme={theme} />
+            <ValueLine points={getBalances(shown, 'margin')} theme={theme} />
           </SmallChart>
           <SmallChart title="融券餘額（張）">
-            <BalanceChart days={shown} item="short" theme={theme} />
+            <ValueLine points={getBalances(shown, 'short')} theme={theme} />
           </SmallChart>
         </div>
       </div>

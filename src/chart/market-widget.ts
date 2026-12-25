@@ -2,6 +2,7 @@ import type { Chart, IndicatorParamValues, Theme } from '@tradecanvas/chart';
 import { ChartWidget, type WatchlistList } from '@tradecanvas/chart/widget';
 import { registerWidgetLocales } from '@tradecanvas/chart/widget/locales';
 import type { Quote } from '../fate/views.ts';
+import { isIntraday } from '../market/bars.ts';
 import { isNewestBarComplete } from '../market/sessions.ts';
 import { TIMEFRAMES, type Timeframe } from '../market/types.ts';
 import type { StoredLayoutSummary } from '../rpc/personal-data.ts';
@@ -16,6 +17,7 @@ import { kdIndicator } from './kd-indicator.ts';
 import { fetchNotes, layoutStorage, saveNotes } from './layout-storage.ts';
 import { maIndicator } from './ma-indicator.ts';
 import { getMarketConfig } from './market-rules.ts';
+import { createPositionIndicator } from './position-indicator.ts';
 import { createSnrIndicator } from './snr-indicator.ts';
 import { STRATEGIES } from './strategies.ts';
 import { createStrategy } from './strategy-indicator.ts';
@@ -183,6 +185,13 @@ export const createMarketWidget = (
   }
   const feed = createDataFeed();
   const quotes = new Map<string, Quote>();
+  let hasDaysOnly = false;
+  const keepToDays = (): void => {
+    if (hasDaysOnly && isIntraday(widget.getTimeframe())) {
+      widget.toast('台灣期貨只有日線以上的 K 線');
+      void widget.setTimeframe('1d');
+    }
+  };
   const snrIndicator = createSnrIndicator({
     hasMadeUpBars: () => !widget.getChart().isTimeAligned(),
     isLastBarClosed: (bar, { exchangeTimeZone = 'UTC', interval, symbol: shown }) =>
@@ -214,12 +223,15 @@ export const createMarketWidget = (
       }
     },
     onSymbolChange,
+    // The chart's own event comes too late: a second change in the middle of the first leaves it empty.
+    onTimeframeChange: keepToDays,
     persistSettings: true,
     plugins: [
       maIndicator,
       kdIndicator,
       snrIndicator,
       ...createChipIndicators(),
+      createPositionIndicator(),
       ...STRATEGIES.map((strategy) => createStrategy(strategy, backtests)),
     ].map((plugin) => ({ kind: 'indicator', plugin })),
     symbol,
@@ -235,6 +247,10 @@ export const createMarketWidget = (
   const showDay = syncMarketRules(chart, feed, quotes, symbol);
   syncEvents(widget, feed, symbol);
   addAdjustmentSwitch(widget, feed, symbol);
+  followInstrument(chart, feed, symbol, ({ market }) => {
+    hasDaysOnly = market === 'taifex';
+    keepToDays();
+  });
   chart.on('dataUpdate', ({ payload }) => {
     if (payload.kind === 'bars') {
       colorLastPrice(chart);

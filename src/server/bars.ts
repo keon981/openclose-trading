@@ -3,6 +3,7 @@ import { adjustIntradayBars, paysDividends } from '../market/dividends.ts';
 import type { Bar, BarsQuery } from '../market/types.ts';
 import { createYahooClient, fetchDividendFactors, fetchYahooBars } from '../market/yahoo.ts';
 import { createCache } from './cache.ts';
+import { loadFuturesBars } from './futures.ts';
 
 /** The newest bars keep moving; older pages do not. */
 const LATEST_TTL = 3000;
@@ -15,6 +16,9 @@ const fetchBars = async (query: BarsQuery): Promise<Bar[]> => {
   const { instrument, isAdjusted, timeframe } = query;
   if (instrument.market === 'crypto') {
     return fetchBinanceBars(query);
+  }
+  if (instrument.market === 'taifex') {
+    return loadFuturesBars(query);
   }
   const client = createYahooClient();
   if (!isAdjusted || timeframe === '1d' || timeframe === '1w' || timeframe === '1M') {

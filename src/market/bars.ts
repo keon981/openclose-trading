@@ -36,6 +36,21 @@ export const startOfPeriod = (date: number, unit: 'day' | 'month' | 'week'): num
   return Date.UTC(day.getUTCFullYear(), day.getUTCMonth(), day.getUTCDate() - daysBack);
 };
 
+/** Whether a chart's bars are shorter than a day. */
+export const isIntraday = (timeframe = ''): boolean => /[mh]$/.test(timeframe);
+
+/**
+ * What is known day by day, under the time of the bar that covers it. The bars of an intraday
+ * chart are looked up by their date.
+ */
+export const groupDays = <Day extends { date: string }>(
+  days: Day[],
+  timeframe?: string,
+): Map<number, Day[]> => {
+  const unit = timeframe === '1M' ? 'month' : timeframe === '1w' ? 'week' : 'day';
+  return Map.groupBy(days, ({ date }) => startOfPeriod(Date.parse(date), unit));
+};
+
 /** Joins bars that share a time into one, in time order. */
 export const mergeBars = (bars: Bar[]): Bar[] => {
   const merged: Bar[] = [];

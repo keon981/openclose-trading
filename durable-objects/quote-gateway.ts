@@ -6,9 +6,11 @@ import { expectsPrices } from '../src/market/sessions.ts';
 import type { Instrument, QuoteSnapshot } from '../src/market/types.ts';
 import { createYahooClient, fetchYahooQuotes, type YahooClient } from '../src/market/yahoo.ts';
 import { hasInstruments, readInstruments, syncCatalog } from '../src/server/catalog.ts';
+import { loadFuturesQuotes } from '../src/server/futures.ts';
 import { addQuoteRows, saveQuotes } from '../src/server/quotes.ts';
 
-type SourceName = 'binance' | 'yahoo';
+/** `database` holds the futures of Taiwan, which are collected once a session is over. */
+type SourceName = 'binance' | 'database' | 'yahoo';
 
 interface SourceState {
   failures: number;
@@ -23,7 +25,7 @@ interface GatewayState {
   leases: Record<string, number>;
   /** Symbols whose market closed and whose last prices are in. */
   settled: Record<string, boolean>;
-  sources: Record<SourceName, SourceState>;
+  sources: Partial<Record<SourceName, SourceState>>;
 }
 
 const SECOND = 1000;
@@ -32,8 +34,12 @@ const DAY = 24 * 60 * MINUTE;
 
 /** A page renews its lease every 30 seconds. */
 const LEASE = 90 * SECOND;
-const SOURCE_NAMES = ['binance', 'yahoo'] as const;
-const POLL_EVERY: Record<SourceName, number> = { binance: 3 * SECOND, yahoo: 15 * SECOND };
+const SOURCE_NAMES = ['binance', 'database', 'yahoo'] as const;
+const POLL_EVERY: Record<SourceName, number> = {
+  binance: 3 * SECOND,
+  database: MINUTE,
+  yahoo: 15 * SECOND,
+};
 /**
  * After this many quiet polls the market is taken to be on holiday and asked less often. At 15
  * seconds each they outlast the 20 minutes the first prices of a day can be late.
@@ -63,13 +69,27 @@ let yahoo: YahooClient | undefined;
 
 const getYahoo = (): YahooClient => (yahoo ??= createYahooClient());
 
-const getSource = ({ market }: Instrument): SourceName =>
-  market === 'crypto' ? 'binance' : 'yahoo';
+const getSource = ({ market }: Instrument): SourceName => {
+  switch (market) {
+    case 'crypto':
+      return 'binance';
+    case 'taifex':
+      return 'database';
+    default:
+      return 'yahoo';
+  }
+};
 
-const fetchQuotes = (source: SourceName, instruments: Instrument[]): Promise<QuoteSnapshot[]> =>
-  source === 'binance'
-    ? fetchBinanceQuotes(instruments)
-    : fetchYahooQuotes(getYahoo(), instruments);
+const fetchQuotes = (source: SourceName, instruments: Instrument[]): Promise<QuoteSnapshot[]> => {
+  switch (source) {
+    case 'binance':
+      return fetchBinanceQuotes(instruments);
+    case 'database':
+      return loadFuturesQuotes(instruments);
+    case 'yahoo':
+      return fetchYahooQuotes(getYahoo(), instruments);
+  }
+};
 
 const publish = async (ids: string[]): Promise<void> => {
   const publisher = createVoidFatePublisher(fateStream);
@@ -84,8 +104,11 @@ const pollSource = async (
   settled: Record<string, boolean>,
 ): Promise<number> => {
   const now = Date.now();
+  // What was collected can come in at any hour, and asking for it costs nothing.
   const due = instruments.filter(
-    (item) => getSource(item) === name && (expectsPrices(item, now) || !settled[item.id]),
+    (item) =>
+      getSource(item) === name &&
+      (name === 'database' || expectsPrices(item, now) || !settled[item.id]),
   );
   if (due.length === 0) {
     source.quietPolls = 0;
@@ -115,12 +138,16 @@ const pollSource = async (
 const pollDueSources = async ({ leases, settled, sources }: GatewayState): Promise<number> => {
   const now = Date.now();
   const instruments = await readInstruments(Object.keys(leases));
-  await Promise.all(
-    SOURCE_NAMES.filter((name) => now >= sources[name].nextPollAt).map(async (name) => {
-      sources[name].nextPollAt = await pollSource(name, sources[name], instruments, settled);
+  const pollTimes = await Promise.all(
+    SOURCE_NAMES.map(async (name) => {
+      const source = (sources[name] ??= createSource());
+      if (now >= source.nextPollAt) {
+        source.nextPollAt = await pollSource(name, source, instruments, settled);
+      }
+      return source.nextPollAt;
     }),
   );
-  return Math.min(...SOURCE_NAMES.map((name) => sources[name].nextPollAt));
+  return Math.min(...pollTimes);
 };
 
 const refreshCatalog = async (state: GatewayState): Promise<void> => {
@@ -151,7 +178,7 @@ export const QuoteGateway = defineDurableState({
     catalogDueAt: 0,
     leases: {},
     settled: {},
-    sources: { binance: createSource(), yahoo: createSource() },
+    sources: {},
   } as GatewayState,
   methods: {
     async ensureCatalog({ state }) {

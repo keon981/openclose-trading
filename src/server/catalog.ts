@@ -2,16 +2,18 @@ import { and, db, eq, inArray, notInArray, sql } from 'void/db';
 import { instrument } from '../../db/schema.ts';
 import { fetchBinanceInstruments } from '../market/binance.ts';
 import { fetchTaiwanInstruments, fetchUsBenchmarks } from '../market/catalog.ts';
+import { TAIWAN_FUTURES } from '../market/taiwan-futures.ts';
 import type { Instrument } from '../market/types.ts';
 import type { YahooClient } from '../market/yahoo.ts';
 
-export const hasInstruments = async (): Promise<boolean> => {
-  const [first] = await db.select({ id: instrument.id }).from(instrument).limit(1);
-  return first !== undefined;
-};
-
 export const readInstruments = async (ids: string[]): Promise<Instrument[]> =>
   ids.length > 0 ? db.select().from(instrument).where(inArray(instrument.id, ids)) : [];
+
+/** Whether the lists were stored, with the symbols that this version knows by itself. */
+export const hasInstruments = async (): Promise<boolean> => {
+  const known = await readInstruments(TAIWAN_FUTURES.map(({ id }) => id));
+  return known.length === TAIWAN_FUTURES.length;
+};
 
 export const saveInstruments = async (instruments: Instrument[]): Promise<void> => {
   await db
@@ -53,6 +55,7 @@ export const syncCatalog = async (client: YahooClient): Promise<boolean> => {
     fetchTaiwanInstruments().then((list) => replaceInstruments('tw', list)),
     fetchBinanceInstruments().then((list) => replaceInstruments('crypto', list)),
     fetchUsBenchmarks(client).then(saveInstruments),
+    saveInstruments(TAIWAN_FUTURES),
   ]);
   for (const result of results) {
     if (result.status === 'rejected') {

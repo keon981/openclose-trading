@@ -1,4 +1,5 @@
-export type Market = 'crypto' | 'futures' | 'tw' | 'us';
+/** `futures` are those of the US, `taifex` those of Taiwan. */
+export type Market = 'crypto' | 'futures' | 'taifex' | 'tw' | 'us';
 
 export type InstrumentType = 'crypto' | 'etf' | 'futures' | 'index' | 'stock';
 

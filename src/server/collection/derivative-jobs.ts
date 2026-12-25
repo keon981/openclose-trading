@@ -12,10 +12,9 @@ import {
   fetchLargeTraders,
   fetchOptionPrices,
   fetchPutCallRatios,
-  FUTURES_PRODUCTS,
   OPTION_PRODUCT,
-  type FuturesProduct,
 } from '../../market/derivatives.ts';
+import { FUTURES_PRODUCT_CODES, FUTURES_PRODUCTS } from '../../market/taiwan-futures.ts';
 import {
   addDays,
   findDueDate,
@@ -115,9 +114,8 @@ const findListJob = async <Row extends Dated>(
 /** Futures by contract, and what the institutions hold of them and of the options. */
 export const findSeriesJobs = async (): Promise<CollectionJob[]> => {
   const dueDate = await findDueDate(FINMIND_PUBLISHES);
-  const products = Object.keys(FUTURES_PRODUCTS) as FuturesProduct[];
   const jobs = await Promise.all([
-    ...products.map((product) =>
+    ...FUTURES_PRODUCT_CODES.map((product) =>
       findSeriesJob(
         {
           fetch: (from, to) => fetchFuturesPrices(product, from, to),
@@ -130,7 +128,7 @@ export const findSeriesJobs = async (): Promise<CollectionJob[]> => {
         dueDate,
       ),
     ),
-    ...[...products, OPTION_PRODUCT].map((product) =>
+    ...[...FUTURES_PRODUCT_CODES, OPTION_PRODUCT].map((product) =>
       findSeriesJob(
         {
           fetch: (from, to) => fetchInstitutionPositions(product, from, to),

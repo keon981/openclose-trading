@@ -1,17 +1,7 @@
 import { z } from 'zod';
 import { fetchAnswer, parseNumber } from './exchange-tables.ts';
 import { fetchFinMind } from './finmind.ts';
-
-/** Index futures by the code the exchange reports them under, with the date to read them from. */
-export const FUTURES_PRODUCTS = {
-  MTX: { from: '2010-01-01' },
-  TE: { from: '2010-01-01' },
-  TF: { from: '2010-01-01' },
-  TMF: { from: '2024-07-29' },
-  TX: { from: '2010-01-01' },
-};
-
-export type FuturesProduct = keyof typeof FUTURES_PRODUCTS;
+import type { FuturesProduct } from './taiwan-futures.ts';
 
 export type FuturesSession = 'day' | 'night';
 
@@ -46,6 +36,31 @@ export interface InstitutionPosition {
   product: string;
   shortAmount: number;
   shortContracts: number;
+}
+
+/** What each kind of institution is net long of a product at the end of a day, in contracts. */
+export interface PositionDay {
+  date: string;
+  dealer: number;
+  foreign: number;
+  kind: PositionKind;
+  trust: number;
+}
+
+/** A contract after the newest day session, and the night session that came after it. */
+export interface FuturesContractDay {
+  /** From the settlement price of the day before, as every change here. */
+  change: number | null;
+  close: number;
+  contract: string;
+  date: string;
+  nightChange: number | null;
+  nightClose: number | null;
+  openInterest: number;
+  openInterestChange: number | null;
+  product: string;
+  /** Of the day session and the night session before it. */
+  volume: number;
 }
 
 export interface OptionPrice {
@@ -85,6 +100,14 @@ export interface PutCallRatio {
   date: string;
   putOpenInterest: number;
   putVolume: number;
+}
+
+/** How the futures and options market stands after its newest day. */
+export interface DerivativesDay {
+  contracts: FuturesContractDay[];
+  largeTraders: LargeTraderPosition[];
+  /** Every day known, oldest first. */
+  ratios: PutCallRatio[];
 }
 
 const TAIFEX = 'https://openapi.taifex.com.tw/v1';
@@ -171,6 +194,9 @@ const parseCount = (text: string): number => parseNumber(text) ?? 0;
 
 const getSide = (name: '買權' | '賣權'): 'call' | 'put' => (name === '買權' ? 'call' : 'put');
 
+/** The source writes 2383.6 as 2383.6001. */
+const roundPrice = (price: number): number => Math.round(price * 100) / 100;
+
 /** Spreads and weekly contracts are left out, and so is a contract that did not trade. */
 export const readFuturesPrices = (rows: z.output<typeof futuresSchema>[]): FuturesPrice[] =>
   rows
@@ -178,16 +204,16 @@ export const readFuturesPrices = (rows: z.output<typeof futuresSchema>[]): Futur
     .map((row) => {
       const isNight = row.trading_session === 'after_market';
       return {
-        close: row.close,
+        close: roundPrice(row.close),
         contract: row.contract_date,
         date: row.date,
-        high: row.max,
-        low: row.min,
-        open: row.open,
+        high: roundPrice(row.max),
+        low: roundPrice(row.min),
+        open: roundPrice(row.open),
         openInterest: isNight ? null : row.open_interest,
         product: row.futures_id,
         session: isNight ? 'night' : 'day',
-        settlement: row.settlement_price || null,
+        settlement: roundPrice(row.settlement_price) || null,
         volume: row.volume,
       };
     });
