@@ -17,3 +17,15 @@ const paint = (base: Theme): Theme => ({
 
 export const DARK_CHART_THEME = paint(GRAPHITE_DARK_THEME);
 export const LIGHT_CHART_THEME = paint(GRAPHITE_LIGHT_THEME);
+
+const THEME_KEY = 'market-watch:theme';
+
+export const isDarkTheme = ({ background }: Theme): boolean =>
+  background === DARK_CHART_THEME.background;
+
+/** The theme in use when the page was last open. */
+export const readTheme = (): Theme =>
+  localStorage.getItem(THEME_KEY) === 'light' ? LIGHT_CHART_THEME : DARK_CHART_THEME;
+
+export const storeTheme = (theme: Theme): void =>
+  localStorage.setItem(THEME_KEY, isDarkTheme(theme) ? 'dark' : 'light');

@@ -1,4 +1,4 @@
-import type { Chart } from '@tradecanvas/chart';
+import type { Chart, IndicatorParamValues, Theme } from '@tradecanvas/chart';
 import { ChartWidget, type WatchlistList } from '@tradecanvas/chart/widget';
 import { registerWidgetLocales } from '@tradecanvas/chart/widget/locales';
 import type { Quote } from '../fate/views.ts';
@@ -7,6 +7,7 @@ import { TIMEFRAMES, type Timeframe } from '../market/types.ts';
 import type { StoredLayoutSummary } from '../rpc/personal-data.ts';
 import { addAdjustmentSwitch } from './adjustment-switch.ts';
 import { readNotes, writeNotes } from './chart-notes.ts';
+import { createChipIndicators } from './chip-indicators.ts';
 import { createDataFeed, type MarketFeed } from './data-feed.ts';
 import { syncEvents } from './event-marks.ts';
 import { followInstrument } from './follow-instrument.ts';
@@ -15,7 +16,7 @@ import { fetchNotes, layoutStorage, saveNotes } from './layout-storage.ts';
 import { maIndicator } from './ma-indicator.ts';
 import { getMarketConfig } from './market-rules.ts';
 import { createSnrIndicator } from './snr-indicator.ts';
-import { DARK_CHART_THEME, LIGHT_CHART_THEME } from './theme.ts';
+import { DARK_CHART_THEME, isDarkTheme, LIGHT_CHART_THEME } from './theme.ts';
 
 interface MarketWidgetOptions {
   activeList?: string;
@@ -23,10 +24,13 @@ interface MarketWidgetOptions {
   lists: WatchlistList[];
   onListsChange: (lists: WatchlistList[], activeList: string) => void;
   onSymbolChange: (symbol: string) => void;
+  onThemeChange: (theme: Theme) => void;
   symbol: string;
+  theme: Theme;
 }
 
 export interface MarketWidget {
+  addIndicator: (id: string, params?: IndicatorParamValues) => void;
   destroy: () => void;
   /** Tells the chart that the server is out of reach. */
   reportOutage: () => void;
@@ -38,7 +42,6 @@ const DEFAULT_TIMEFRAME: Timeframe = '1d';
 const NOTES_DELAY = 500;
 /** Where the chart keeps its side panel's width; its own default has no room for names. */
 const PANEL_WIDTH_KEY = 'tcw:dockWidth';
-const THEME_KEY = 'market-watch:theme';
 
 /** Keeps the drawings and alerts of the symbol on the chart: another symbol brings its own. */
 const syncNotes = (chart: Chart, symbol: string): void => {
@@ -132,19 +135,31 @@ const colorLastPrice = (chart: Chart): void => {
   }
 };
 
-/** Registers a dark and a light theme in the market's colours and remembers the one in use. */
-const syncTheme = (widget: ChartWidget, isLight: boolean): void => {
-  widget.setTheme(isLight ? LIGHT_CHART_THEME : DARK_CHART_THEME);
+/** Registers a dark and a light theme in the market's colours and tells which one is picked. */
+const syncTheme = (
+  widget: ChartWidget,
+  theme: Theme,
+  onThemeChange: (theme: Theme) => void,
+): void => {
+  widget.setTheme(theme);
   const chart = widget.getChart();
-  chart.on('themeChange', () => {
-    const isNowLight = chart.getTheme().background === LIGHT_CHART_THEME.background;
-    localStorage.setItem(THEME_KEY, isNowLight ? 'light' : 'dark');
-  });
+  chart.on('themeChange', () =>
+    onThemeChange(isDarkTheme(chart.getTheme()) ? DARK_CHART_THEME : LIGHT_CHART_THEME),
+  );
 };
 
 export const createMarketWidget = (
   container: HTMLElement,
-  { activeList, lastLayout, lists, onListsChange, onSymbolChange, symbol }: MarketWidgetOptions,
+  {
+    activeList,
+    lastLayout,
+    lists,
+    onListsChange,
+    onSymbolChange,
+    onThemeChange,
+    symbol,
+    theme,
+  }: MarketWidgetOptions,
 ): MarketWidget => {
   registerWidgetLocales();
   if (!localStorage.getItem(PANEL_WIDTH_KEY)) {
@@ -152,7 +167,6 @@ export const createMarketWidget = (
   }
   const feed = createDataFeed();
   const quotes = new Map<string, Quote>();
-  const isLight = localStorage.getItem(THEME_KEY) === 'light';
   const snrIndicator = createSnrIndicator({
     hasMadeUpBars: () => !widget.getChart().isTimeAligned(),
     isLastBarClosed: (bar, { exchangeTimeZone = 'UTC', interval, symbol: shown }) =>
@@ -185,20 +199,19 @@ export const createMarketWidget = (
     },
     onSymbolChange,
     persistSettings: true,
-    plugins: [
-      { kind: 'indicator', plugin: maIndicator },
-      { kind: 'indicator', plugin: kdIndicator },
-      { kind: 'indicator', plugin: snrIndicator },
-    ],
+    plugins: [maIndicator, kdIndicator, snrIndicator, ...createChipIndicators()].map((plugin) => ({
+      kind: 'indicator',
+      plugin,
+    })),
     symbol,
-    theme: isLight ? DARK_CHART_THEME : LIGHT_CHART_THEME,
+    theme: isDarkTheme(theme) ? LIGHT_CHART_THEME : DARK_CHART_THEME,
     timeframe: TIMEFRAMES.find((item) => item === lastLayout?.timeframe) ?? DEFAULT_TIMEFRAME,
     timeframes: [...TIMEFRAMES],
     trading: false,
     watchlist: { activeList, lists, onChange: onListsChange, quotes: false },
   });
   const chart = widget.getChart();
-  syncTheme(widget, isLight);
+  syncTheme(widget, theme, onThemeChange);
   syncNotes(chart, symbol);
   const showDay = syncMarketRules(chart, feed, quotes, symbol);
   syncEvents(widget, feed, symbol);
@@ -210,6 +223,7 @@ export const createMarketWidget = (
   });
 
   return {
+    addIndicator: (id, params) => chart.addIndicator(id, params),
     destroy: () => widget.destroy(),
     reportOutage: () => feed.reportOutage(),
     showQuote(quote) {

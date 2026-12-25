@@ -1,4 +1,8 @@
 @import 'tailwindcss';
+@import 'tw-animate-css';
+@import 'shadcn/tailwind.css';
+
+@custom-variant dark (&:is(.dark *));
 
 html,
 body {
@@ -82,4 +86,98 @@ body {
 /* That row has each line's switch and colour: the style tab's own would say otherwise. */
 :root .tcw-indi-plot[data-plot^='MA'] :is(.tcw-indi-color, [type='checkbox']) {
   display: none;
+}
+
+@theme inline {
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-background: var(--background);
+  --color-border: var(--border);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-destructive: var(--destructive);
+  --color-fall: var(--fall);
+  --color-foreground: var(--foreground);
+  --color-input: var(--input);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-ring: var(--ring);
+  --color-rise: var(--rise);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --font-heading: var(--font-sans);
+  --font-sans:
+    'IBM Plex Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI Variable Text', 'Segoe UI',
+    Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --radius-lg: var(--radius);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-xl: calc(var(--radius) * 1.4);
+  --text-sm: 0.8125rem;
+}
+
+/* The colours, face and corners of the chart's own graphite themes, light and dark. */
+:root {
+  --accent: #e3e5e9;
+  --accent-foreground: #1a1c20;
+  --background: #ffffff;
+  --border: #dfe1e5;
+  --card: #f4f5f6;
+  --card-foreground: #1a1c20;
+  --destructive: #c0262d;
+  --fall: #00735c;
+  --foreground: #1a1c20;
+  --input: #c5c8ce;
+  --muted: #f4f5f6;
+  --muted-foreground: #5f6570;
+  --popover: #ffffff;
+  --popover-foreground: #1a1c20;
+  --primary: #1a1c20;
+  --primary-foreground: #ffffff;
+  --radius: 4px;
+  --ring: #5f6570;
+  --rise: #c0262d;
+  --secondary: #e3e5e9;
+  --secondary-foreground: #1a1c20;
+}
+
+.dark {
+  --accent: #2a2c32;
+  --accent-foreground: #e8e9eb;
+  --background: #131416;
+  --border: #2a2c31;
+  --card: #17181b;
+  --card-foreground: #e8e9eb;
+  --destructive: #f2665c;
+  --fall: #2fc29a;
+  --foreground: #e8e9eb;
+  --input: #3d4047;
+  --muted: #1f2125;
+  --muted-foreground: #90939b;
+  --popover: #1f2125;
+  --popover-foreground: #e8e9eb;
+  --primary: #e8e9eb;
+  --primary-foreground: #131416;
+  --ring: #90939b;
+  --rise: #f2665c;
+  --secondary: #2a2c32;
+  --secondary-foreground: #e8e9eb;
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+
+  body {
+    @apply bg-background text-foreground;
+  }
+
+  html {
+    @apply font-sans;
+  }
 }

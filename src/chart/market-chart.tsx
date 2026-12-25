@@ -1,9 +1,11 @@
 import type { WatchlistList } from '@tradecanvas/chart/widget';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Quote } from '../fate/views.ts';
+import { MarketPanel } from '../panel/market-panel.tsx';
 import type { StoredLayoutSummary } from '../rpc/personal-data.ts';
 import { createMarketWidget, type MarketWidget } from './market-widget.ts';
 import { QuoteBridge } from './quote-bridge.tsx';
+import { isDarkTheme, readTheme, storeTheme } from './theme.ts';
 
 interface MarketChartProps {
   lastLayout?: StoredLayoutSummary;
@@ -21,11 +23,18 @@ export function MarketChart({ lastLayout, lists, onListsChange }: MarketChartPro
   const [start] = useState(() => {
     const activeId = localStorage.getItem(ACTIVE_LIST_KEY);
     const activeList = lists.find(({ id }) => id === activeId) ?? lists[0];
-    return { activeList, lastLayout, lists, symbol: lastLayout?.symbol ?? DEFAULT_SYMBOL };
+    const symbol = lastLayout?.symbol ?? DEFAULT_SYMBOL;
+    return { activeList, lastLayout, lists, symbol, theme: readTheme() };
   });
   const [symbol, setSymbol] = useState(start.symbol);
   const [listed, setListed] = useState(start.activeList.symbols);
+  const [theme, setTheme] = useState(start.theme);
   const symbols = useMemo(() => [...new Set([symbol, ...listed])], [listed, symbol]);
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', isDarkTheme(theme));
+    storeTheme(theme);
+  }, [theme]);
 
   useEffect(() => {
     if (!container.current) {
@@ -40,6 +49,7 @@ export function MarketChart({ lastLayout, lists, onListsChange }: MarketChartPro
         onListsChange(next);
       },
       onSymbolChange: setSymbol,
+      onThemeChange: setTheme,
     });
     widget.current = created;
     return () => {
@@ -53,7 +63,12 @@ export function MarketChart({ lastLayout, lists, onListsChange }: MarketChartPro
 
   return (
     <>
-      <div className="h-dvh" ref={container} />
+      <MarketPanel
+        chart={<div className="h-full" ref={container} />}
+        onIndicatorAdd={(id, params) => widget.current?.addIndicator(id, params)}
+        symbol={symbol}
+        theme={theme}
+      />
       <QuoteBridge onOutage={reportOutage} onQuote={showQuote} symbols={symbols} />
     </>
   );

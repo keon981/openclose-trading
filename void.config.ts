@@ -9,7 +9,7 @@ export default defineConfig({
   },
   database: 'pg',
   head: {
-    htmlAttrs: { lang: 'zh-Hant-TW' },
+    htmlAttrs: { class: 'dark', lang: 'zh-Hant-TW' },
     meta: [
       { charset: 'utf8' },
       { content: 'width=device-width, initial-scale=1', name: 'viewport' },
