@@ -65,7 +65,10 @@ export function MarketChart({ lastLayout, lists, onListsChange }: MarketChartPro
     <>
       <MarketPanel
         chart={<div className="h-full" ref={container} />}
+        listed={listed}
         onIndicatorAdd={(id, params) => widget.current?.addIndicator(id, params)}
+        onSymbolOpen={(id) => widget.current?.openSymbol(id)}
+        onWatchlistAdd={(id) => widget.current?.addToWatchlist(id)}
         symbol={symbol}
         theme={theme}
       />

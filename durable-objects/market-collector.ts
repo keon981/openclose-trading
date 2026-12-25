@@ -6,6 +6,7 @@ import {
 import { findExchangeJobs } from '../src/server/collection/exchange-jobs.ts';
 import { findFundamentalJobs, findHolderJobs } from '../src/server/collection/fundamental-jobs.ts';
 import type { CollectionJob } from '../src/server/collection/jobs.ts';
+import { findScreeningJobs } from '../src/server/collection/screening-jobs.ts';
 
 interface LaneState {
   failures: number;
@@ -33,9 +34,10 @@ const findTaiwanJobs = async (exchange: 'tpex' | 'twse'): Promise<CollectionJob[
   return jobs.flat();
 };
 
-/** One lane for each source, all running side by side: what a source still owes, in order. */
+/** One lane for each source, all running side by side, and what each still owes, in order. */
 const LANES = {
   finmind: findSeriesJobs,
+  screening: findScreeningJobs,
   taifex: findDerivativeListJobs,
   tdcc: findHolderJobs,
   tpex: () => findTaiwanJobs('tpex'),

@@ -31,7 +31,10 @@ interface MarketWidgetOptions {
 
 export interface MarketWidget {
   addIndicator: (id: string, params?: IndicatorParamValues) => void;
+  /** Adds to the open list. */
+  addToWatchlist: (symbol: string) => void;
   destroy: () => void;
+  openSymbol: (symbol: string) => void;
   /** Tells the chart that the server is out of reach. */
   reportOutage: () => void;
   showQuote: (quote: Quote) => void;
@@ -224,7 +227,9 @@ export const createMarketWidget = (
 
   return {
     addIndicator: (id, params) => chart.addIndicator(id, params),
+    addToWatchlist: (added) => widget.addToWatchlist(added),
     destroy: () => widget.destroy(),
+    openSymbol: (opened) => void widget.setSymbol(opened),
     reportOutage: () => feed.reportOutage(),
     showQuote(quote) {
       const { change, changePercent, high, id, last, low, open, prevClose, time, volume } = quote;

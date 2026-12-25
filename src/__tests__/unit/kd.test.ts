@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vite-plus/test';
-import { calculateKd } from '../../chart/kd-indicator.ts';
+import { calculateKd } from '../../market/kd.ts';
 
 const PERIODS = { dSmoothing: 3, kSmoothing: 3, period: 3 };
 

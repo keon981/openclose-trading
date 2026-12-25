@@ -1,5 +1,6 @@
 import { db, desc, eq } from 'void/db';
-import { chartNote, layout } from '../../db/schema.ts';
+import { chartNote, layout, screen } from '../../db/schema.ts';
+import type { Screen } from '../market/screening.ts';
 import type { ChartNotes, StoredLayout, StoredLayoutSummary } from '../rpc/personal-data.ts';
 
 /** The chart takes a missing field for unset, and rejects null. */
@@ -40,4 +41,14 @@ export const saveChartNotes = async (symbol: string, notes: ChartNotes): Promise
     .insert(chartNote)
     .values({ symbol, ...notes })
     .onConflictDoUpdate({ set: notes, target: chartNote.symbol });
+};
+
+export const listScreens = (): Promise<Screen[]> => db.select().from(screen).orderBy(screen.name);
+
+export const saveScreen = async (saved: Screen): Promise<void> => {
+  await db.insert(screen).values(saved).onConflictDoUpdate({ set: saved, target: screen.id });
+};
+
+export const removeScreen = async (id: string): Promise<void> => {
+  await db.delete(screen).where(eq(screen.id, id));
 };

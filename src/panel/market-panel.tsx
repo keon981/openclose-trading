@@ -5,9 +5,14 @@ import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '#component
 import { ToggleGroup, ToggleGroupItem } from '#components/ui/toggle-group';
 import { ChipsPanel } from './chips-panel.tsx';
 import { CollectionNote } from './collection-note.tsx';
+import { ScreenerPanel } from './screener-panel.tsx';
 
 export interface TabProps {
+  /** The symbols of the open watchlist. */
+  listed: string[];
   onIndicatorAdd: (id: string, params?: IndicatorParamValues) => void;
+  onSymbolOpen: (symbol: string) => void;
+  onWatchlistAdd: (symbol: string) => void;
   /** The symbol on the chart. */
   symbol: string;
   theme: Theme;
@@ -17,7 +22,10 @@ interface MarketPanelProps extends TabProps {
   chart: ReactNode;
 }
 
-const TABS = [{ content: ChipsPanel, id: 'chips', label: '籌碼' }];
+const TABS = [
+  { content: ScreenerPanel, id: 'screener', label: '選股' },
+  { content: ChipsPanel, id: 'chips', label: '籌碼' },
+];
 
 const HEIGHT_KEY = 'market-watch:panel-height';
 const TAB_KEY = 'market-watch:panel-tab';

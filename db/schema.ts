@@ -12,7 +12,7 @@ import {
   timestamp,
 } from 'void/schema-pg';
 import type { FuturesSession, Investor, PositionKind } from '../src/market/derivatives.ts';
-import type { ScreenCondition } from '../src/market/screening.ts';
+import type { ScreenConditions, StockMetrics } from '../src/market/screening.ts';
 import type { InstrumentType, Market } from '../src/market/types.ts';
 
 export const instrument = pgTable('instrument', {
@@ -71,7 +71,7 @@ export const chartNote = userData.table('chart_note', {
 
 /** A set of conditions to pick stocks by. */
 export const screen = userData.table('screen', {
-  conditions: jsonb('conditions').$type<ScreenCondition[]>().notNull(),
+  conditions: jsonb('conditions').$type<ScreenConditions>().notNull(),
   id: text('id').primaryKey(),
   name: text('name').notNull(),
 });
@@ -185,7 +185,7 @@ export const holderDistribution = marketData.table(
 
 /** What a stock can be picked by, worked out from everything above. */
 export const screenMetric = marketData.table('screen_metric', {
-  metrics: jsonb('metrics').$type<Record<string, number | null>>().notNull(),
+  metrics: jsonb('metrics').$type<StockMetrics>().notNull(),
   symbol: text('symbol').primaryKey(),
 });
 

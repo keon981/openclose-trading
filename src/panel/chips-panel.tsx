@@ -5,7 +5,7 @@ import { Button } from '#components/ui/button';
 import { TableBody, TableCell, TableHead, TableHeader, TableRow } from '#components/ui/table';
 import { fetchChipDays } from '../chart/chip-indicators.ts';
 import { FALL_COLOR, RISE_COLOR } from '../chart/theme.ts';
-import type { ChipDay } from '../market/chips.ts';
+import { countStreak, type ChipDay } from '../market/chips.ts';
 import { formatNumber, formatSigned, getTone } from './figures.ts';
 import { FiguresTable } from './figures-table.tsx';
 import { FinanceChart } from './finance-chart.tsx';
@@ -30,13 +30,6 @@ const getNet = (day: ChipDay, investor: Investor): number => {
   return investor === 'total'
     ? (dealer ?? 0) + (foreign ?? 0) + (trust ?? 0)
     : (day[investor] ?? 0);
-};
-
-/** How many days in a row it has bought, or sold as a negative number, up to the last. */
-const countStreak = (nets: number[]): number => {
-  const sign = Math.sign(nets.at(-1) ?? 0);
-  const start = nets.findLastIndex((net) => Math.sign(net) !== sign);
-  return sign * (nets.length - 1 - start);
 };
 
 const describeStreak = (streak: number): string => {

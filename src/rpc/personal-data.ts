@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { METRIC_IDS } from '../market/screening.ts';
 
 const summaryFields = {
   id: z.string().min(1),
@@ -15,6 +16,21 @@ export const storedLayoutSchema = z.object({ ...summaryFields, content: z.string
 export const chartNotesSchema = z.object({
   alerts: z.array(z.unknown()),
   drawings: z.array(z.unknown()),
+});
+
+export const screenSchema = z.object({
+  conditions: z.object({
+    industry: z.string().nullable(),
+    ranges: z.array(
+      z.object({
+        max: z.number().nullable(),
+        metric: z.enum(METRIC_IDS),
+        min: z.number().nullable(),
+      }),
+    ),
+  }),
+  id: z.string().min(1),
+  name: z.string().trim().min(1),
 });
 
 export type StoredLayout = z.infer<typeof storedLayoutSchema>;
