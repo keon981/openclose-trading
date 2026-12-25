@@ -6,6 +6,7 @@ import { isNewestBarComplete } from '../market/sessions.ts';
 import { TIMEFRAMES, type Timeframe } from '../market/types.ts';
 import type { StoredLayoutSummary } from '../rpc/personal-data.ts';
 import { addAdjustmentSwitch } from './adjustment-switch.ts';
+import type { BacktestStore } from './backtest-store.ts';
 import { readNotes, writeNotes } from './chart-notes.ts';
 import { createChipIndicators } from './chip-indicators.ts';
 import { createDataFeed, type MarketFeed } from './data-feed.ts';
@@ -16,10 +17,13 @@ import { fetchNotes, layoutStorage, saveNotes } from './layout-storage.ts';
 import { maIndicator } from './ma-indicator.ts';
 import { getMarketConfig } from './market-rules.ts';
 import { createSnrIndicator } from './snr-indicator.ts';
+import { STRATEGIES } from './strategies.ts';
+import { createStrategy } from './strategy-indicator.ts';
 import { DARK_CHART_THEME, isDarkTheme, LIGHT_CHART_THEME } from './theme.ts';
 
 interface MarketWidgetOptions {
   activeList?: string;
+  backtests: BacktestStore;
   lastLayout?: StoredLayoutSummary;
   lists: WatchlistList[];
   onListsChange: (lists: WatchlistList[], activeList: string) => void;
@@ -34,14 +38,22 @@ export interface MarketWidget {
   /** Adds to the open list. */
   addToWatchlist: (symbol: string) => void;
   destroy: () => void;
+  /** Loads the bars from before those on the chart, up to a limit. */
+  loadHistory: () => Promise<void>;
+  openIndicatorSettings: (instanceId: string) => void;
   openSymbol: (symbol: string) => void;
   /** Tells the chart that the server is out of reach. */
   reportOutage: () => void;
+  /** Scrolls the chart to a time. */
+  showTime: (time: number) => void;
   showQuote: (quote: Quote) => void;
 }
 
 const DEFAULT_LAYOUT_NAME = '預設';
 const DEFAULT_TIMEFRAME: Timeframe = '1d';
+/** A long EMA is off by up to 1% with half as many bars before it. */
+const BARS_AT_ONCE = 1000;
+const MOST_BARS = 20_000;
 const NOTES_DELAY = 500;
 /** Where the chart keeps its side panel's width; its own default has no room for names. */
 const PANEL_WIDTH_KEY = 'tcw:dockWidth';
@@ -155,6 +167,7 @@ export const createMarketWidget = (
   container: HTMLElement,
   {
     activeList,
+    backtests,
     lastLayout,
     lists,
     onListsChange,
@@ -190,8 +203,8 @@ export const createMarketWidget = (
     feed,
     // Quotes are only pushed when they move, so a quiet market is not a broken feed.
     feedQuietAfter: 0,
-    // A long EMA is off by up to 1% with half as many bars before it.
-    historyLimit: 1000,
+    historyLimit: BARS_AT_ONCE,
+    historyPageSize: BARS_AT_ONCE,
     layouts: { openLast: true, storage: layoutStorage },
     locale: 'zh-Hant',
     onReady: (_chart, ready) => {
@@ -202,10 +215,13 @@ export const createMarketWidget = (
     },
     onSymbolChange,
     persistSettings: true,
-    plugins: [maIndicator, kdIndicator, snrIndicator, ...createChipIndicators()].map((plugin) => ({
-      kind: 'indicator',
-      plugin,
-    })),
+    plugins: [
+      maIndicator,
+      kdIndicator,
+      snrIndicator,
+      ...createChipIndicators(),
+      ...STRATEGIES.map((strategy) => createStrategy(strategy, backtests)),
+    ].map((plugin) => ({ kind: 'indicator', plugin })),
     symbol,
     theme: isDarkTheme(theme) ? LIGHT_CHART_THEME : DARK_CHART_THEME,
     timeframe: TIMEFRAMES.find((item) => item === lastLayout?.timeframe) ?? DEFAULT_TIMEFRAME,
@@ -229,8 +245,17 @@ export const createMarketWidget = (
     addIndicator: (id, params) => chart.addIndicator(id, params),
     addToWatchlist: (added) => widget.addToWatchlist(added),
     destroy: () => widget.destroy(),
+    async loadHistory() {
+      while (chart.getData().length < MOST_BARS && (await chart.loadMoreHistory()) > 0);
+    },
+    openIndicatorSettings(instanceId) {
+      // The widget opens them from its legend alone.
+      const row = container.querySelector(`[data-instance="${CSS.escape(instanceId)}"]`);
+      row?.querySelector<HTMLButtonElement>('[data-act="settings"]')?.click();
+    },
     openSymbol: (opened) => void widget.setSymbol(opened),
     reportOutage: () => feed.reportOutage(),
+    showTime: (time) => void chart.goToTime(time),
     showQuote(quote) {
       const { change, changePercent, high, id, last, low, open, prevClose, time, volume } = quote;
       if (last === null) {

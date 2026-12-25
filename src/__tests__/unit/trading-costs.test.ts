@@ -1,0 +1,34 @@
+import { describe, expect, it } from 'vite-plus/test';
+import { getTradingCosts } from '../../market/trading-costs.ts';
+
+describe('getTradingCosts', () => {
+  it('should tax the sale of a Taiwan stock more than that of a fund', () => {
+    expect(getTradingCosts({ currency: 'TWD', type: 'stock' })).toEqual({
+      feePercent: 0.1425,
+      taxPercent: 0.3,
+    });
+    expect(getTradingCosts({ currency: 'TWD', type: 'etf' })).toEqual({
+      feePercent: 0.1425,
+      taxPercent: 0.1,
+    });
+  });
+
+  it("should charge the futures' tax on both sides", () => {
+    expect(getTradingCosts({ currency: 'TWD', type: 'futures' })).toEqual({
+      feePercent: 0.002,
+      taxPercent: 0,
+    });
+  });
+
+  it('should charge a fee on crypto in any currency', () => {
+    expect(getTradingCosts({ currency: 'USDT', type: 'crypto' }).feePercent).toBe(0.1);
+    expect(getTradingCosts({ type: 'crypto' }).feePercent).toBe(0.1);
+  });
+
+  it('should be free where nothing is charged or known', () => {
+    const free = { feePercent: 0, taxPercent: 0 };
+    expect(getTradingCosts({ currency: 'USD', type: 'stock' })).toEqual(free);
+    expect(getTradingCosts({ currency: 'TWD', type: 'index' })).toEqual(free);
+    expect(getTradingCosts({})).toEqual(free);
+  });
+});

@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Quote } from '../fate/views.ts';
 import { MarketPanel } from '../panel/market-panel.tsx';
 import type { StoredLayoutSummary } from '../rpc/personal-data.ts';
+import { BacktestStore } from './backtest-store.ts';
 import { createMarketWidget, type MarketWidget } from './market-widget.ts';
 import { QuoteBridge } from './quote-bridge.tsx';
 import { isDarkTheme, readTheme, storeTheme } from './theme.ts';
@@ -26,6 +27,7 @@ export function MarketChart({ lastLayout, lists, onListsChange }: MarketChartPro
     const symbol = lastLayout?.symbol ?? DEFAULT_SYMBOL;
     return { activeList, lastLayout, lists, symbol, theme: readTheme() };
   });
+  const [backtests] = useState(() => new BacktestStore());
   const [symbol, setSymbol] = useState(start.symbol);
   const [listed, setListed] = useState(start.activeList.symbols);
   const [theme, setTheme] = useState(start.theme);
@@ -43,6 +45,7 @@ export function MarketChart({ lastLayout, lists, onListsChange }: MarketChartPro
     const created = createMarketWidget(container.current, {
       ...start,
       activeList: start.activeList.id,
+      backtests,
       onListsChange: (next, activeId) => {
         localStorage.setItem(ACTIVE_LIST_KEY, activeId);
         setListed(next.find(({ id }) => id === activeId)?.symbols ?? []);
@@ -56,7 +59,7 @@ export function MarketChart({ lastLayout, lists, onListsChange }: MarketChartPro
       widget.current = null;
       created.destroy();
     };
-  }, [onListsChange, start]);
+  }, [backtests, onListsChange, start]);
 
   const reportOutage = useCallback(() => widget.current?.reportOutage(), []);
   const showQuote = useCallback((quote: Quote) => widget.current?.showQuote(quote), []);
@@ -64,10 +67,14 @@ export function MarketChart({ lastLayout, lists, onListsChange }: MarketChartPro
   return (
     <>
       <MarketPanel
+        backtests={backtests}
         chart={<div className="h-full" ref={container} />}
         listed={listed}
+        onHistoryLoad={async () => widget.current?.loadHistory()}
         onIndicatorAdd={(id, params) => widget.current?.addIndicator(id, params)}
+        onSettingsOpen={(instanceId) => widget.current?.openIndicatorSettings(instanceId)}
         onSymbolOpen={(id) => widget.current?.openSymbol(id)}
+        onTimeOpen={(time) => widget.current?.showTime(time)}
         onWatchlistAdd={(id) => widget.current?.addToWatchlist(id)}
         symbol={symbol}
         theme={theme}

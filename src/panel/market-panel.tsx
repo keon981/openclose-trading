@@ -3,15 +3,25 @@ import { Activity, useState, type ReactNode } from 'react';
 import { usePanelRef } from 'react-resizable-panels';
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '#components/ui/resizable';
 import { ToggleGroup, ToggleGroupItem } from '#components/ui/toggle-group';
+import type { BacktestStore } from '../chart/backtest-store.ts';
+import { BacktestPanel } from './backtest-panel.tsx';
 import { ChipsPanel } from './chips-panel.tsx';
 import { CollectionNote } from './collection-note.tsx';
 import { ScreenerPanel } from './screener-panel.tsx';
 
 export interface TabProps {
+  /** What the strategies on the chart did. */
+  backtests: BacktestStore;
   /** The symbols of the open watchlist. */
   listed: string[];
+  /** Loads the bars from before those on the chart. */
+  onHistoryLoad: () => Promise<void>;
   onIndicatorAdd: (id: string, params?: IndicatorParamValues) => void;
+  /** Opens the settings of an indicator on the chart. */
+  onSettingsOpen: (instanceId: string) => void;
   onSymbolOpen: (symbol: string) => void;
+  /** Scrolls the chart to a time. */
+  onTimeOpen: (time: number) => void;
   onWatchlistAdd: (symbol: string) => void;
   /** The symbol on the chart. */
   symbol: string;
@@ -25,6 +35,7 @@ interface MarketPanelProps extends TabProps {
 const TABS = [
   { content: ScreenerPanel, id: 'screener', label: '選股' },
   { content: ChipsPanel, id: 'chips', label: '籌碼' },
+  { content: BacktestPanel, id: 'backtest', label: '回測' },
 ];
 
 const HEIGHT_KEY = 'market-watch:panel-height';

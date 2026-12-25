@@ -1,0 +1,271 @@
+import type { IndicatorConfig, IndicatorOutput, IndicatorTableDrawing } from '@tradecanvas/chart';
+import { describe, expect, it } from 'vite-plus/test';
+import { BacktestStore, type StrategyResult } from '../../chart/backtest-store.ts';
+import { STRATEGIES } from '../../chart/strategies.ts';
+import { createStrategy } from '../../chart/strategy-indicator.ts';
+import type { Order } from '../../market/backtest.ts';
+import type { Bar } from '../../market/types.ts';
+
+const DAY = 24 * 60 * 60_000;
+const START = Date.UTC(2026, 0, 1);
+
+/** Bars that open and close at one price: an order is filled at the close of the next. */
+const makeBars = (closes: number[]): Bar[] =>
+  closes.map((close, index) => ({
+    close,
+    high: close,
+    low: close,
+    open: close,
+    time: START + index * DAY,
+    volume: 1,
+  }));
+
+const run = (
+  id: string,
+  bars: Bar[],
+  params: IndicatorConfig['params'] = {},
+): { orders: Order[]; output: IndicatorOutput; result: StrategyResult | undefined } => {
+  const definition = STRATEGIES.find((strategy) => strategy.id === id);
+  if (!definition) {
+    throw new Error(`No strategy ${id}`);
+  }
+  const store = new BacktestStore();
+  const output = createStrategy(definition, store).calculate(bars, {
+    id,
+    instanceId: 'one',
+    interval: '1d',
+    params,
+    symbol: { currency: 'USD', symbol: 'TEST', type: 'stock' },
+  });
+  const result = store.getSnapshot().get('one');
+  return { orders: result?.backtest.orders ?? [], output, result };
+};
+
+const describeOrders = (orders: Order[]): [number, string][] =>
+  orders.map(({ bar, note }) => [bar, note]);
+
+/** Up from the fourth bar and down from the eighth. */
+const HILL = makeBars([10, 10, 10, 10, 12, 14, 16, 18, 14, 10, 8, 6, 6, 6]);
+const CROSS = { fast: 1, slow: 3 };
+/** Enough bars for a slow line of eight to start with. */
+const FLAT = Array.from({ length: 8 }, () => 10);
+
+describe('the strategies', () => {
+  it('should each have an id of their own and run on their defaults', () => {
+    expect(new Set(STRATEGIES.map(({ id }) => id)).size).toBe(STRATEGIES.length);
+    for (const { id } of STRATEGIES) {
+      const { output, result } = run(id, HILL);
+      expect(output.series).toHaveLength(HILL.length);
+      expect(result).toMatchObject({ bars: 14, symbol: 'TEST', timeframe: '1d', timeZone: 'UTC' });
+    }
+  });
+
+  it('should do nothing without bars or a symbol', () => {
+    expect(run('ma-cross-strategy', []).result).toBeUndefined();
+    const store = new BacktestStore();
+    const strategy = createStrategy(STRATEGIES[0], store);
+    strategy.calculate(HILL, { id: STRATEGIES[0].id, instanceId: 'one', params: {} });
+    expect(store.getSnapshot().size).toBe(0);
+  });
+
+  it('should offer alerts on its lines and orders, and on nothing kept for its looks', () => {
+    const { output } = run('x48-strategy', HILL, { fastLength: 1, slowLength: 3 });
+    const point = output.series?.at(-1) ?? {};
+    expect(Object.keys(point)).toEqual(expect.arrayContaining(['bought', 'fast', 'slow', 'sold']));
+    expect(Object.keys(point)).not.toContain('paint');
+    expect(point.paint).toBeDefined();
+  });
+
+  it('should forget a strategy that is taken off the chart', () => {
+    const store = new BacktestStore();
+    const strategy = createStrategy(STRATEGIES[0], store);
+    const config = {
+      id: STRATEGIES[0].id,
+      instanceId: 'one',
+      interval: '1d',
+      params: {},
+      symbol: { symbol: 'TEST' },
+    };
+    let changes = 0;
+    const stop = store.subscribe(() => (changes += 1));
+    strategy.calculate(HILL, config);
+    expect(store.getSnapshot().size).toBe(1);
+    strategy.release?.(config);
+    strategy.release?.(config);
+    expect(store.getSnapshot().size).toBe(0);
+    expect(changes).toBe(2);
+    stop();
+  });
+});
+
+describe('a classic strategy', () => {
+  it('should turn round at each crossing', () => {
+    const { orders } = run('ma-cross-strategy', HILL, CROSS);
+    expect(describeOrders(orders)).toEqual([
+      [5, '做多'],
+      [9, '做空'],
+    ]);
+  });
+
+  it('should only leave at the other signal when it trades one side', () => {
+    const long = run('ma-cross-strategy', HILL, { ...CROSS, direction: '只做多' });
+    expect(describeOrders(long.orders)).toEqual([
+      [5, '做多'],
+      [9, '出場'],
+    ]);
+    const short = run('ma-cross-strategy', HILL, { ...CROSS, direction: '只做空' });
+    expect(describeOrders(short.orders)).toEqual([[9, '做空']]);
+  });
+
+  it('should decide on nothing outside the days set', () => {
+    const late = run('ma-cross-strategy', HILL, { ...CROSS, from: '2026-01-06' });
+    expect(describeOrders(late.orders)).toEqual([[9, '做空']]);
+    const early = run('ma-cross-strategy', HILL, { ...CROSS, to: '2026-01-05' });
+    expect(describeOrders(early.orders)).toEqual([[5, '做多']]);
+    const misspelt = run('ma-cross-strategy', HILL, { ...CROSS, from: '2026-13-41' });
+    expect(misspelt.orders).toHaveLength(2);
+  });
+
+  it('should take its profit and stop its loss so far from the entry', () => {
+    const profit = run('ma-cross-strategy', HILL, { ...CROSS, takeProfit: '10' });
+    expect(profit.orders[1]).toMatchObject({ bar: 6, note: '停利', price: 16 });
+    const loss = run('ma-cross-strategy', HILL, { ...CROSS, direction: '只做多', stopLoss: '1' });
+    expect(loss.orders[1]).toMatchObject({ bar: 9, note: '出場' });
+  });
+
+  it('should trade with the money and at the costs set', () => {
+    const { result } = run('ma-cross-strategy', HILL, {
+      ...CROSS,
+      capital: '1,400',
+      costs: '自訂',
+      feePercent: '1',
+      orderSize: '1',
+      orderUnit: '數量',
+      slippage: '100',
+    });
+    expect(result?.capital).toBe(1400);
+    expect(result?.backtest.trades[0]).toMatchObject({ entry: { price: 15 }, quantity: 1 });
+    expect(result?.backtest.trades[0].costs).toBeCloseTo((15 + 9) / 100, 10);
+  });
+
+  it('should buy KD crossings that are low and sell those that are high', () => {
+    const down = [100, 90, 80, 70, 60, 50, 40, 30, 20];
+    const up = [23, 40, 50, 60, 70, 80, 90, 100, 110];
+    const valley = makeBars([...down, ...up, 106, 90]);
+    // K is 12 as it crosses on bar 9, and 84 on bar 18.
+    expect(describeOrders(run('kd-strategy', valley, { period: 3 }).orders)).toEqual([
+      [10, '做多'],
+      [19, '做空'],
+    ]);
+    const strict = { overbought: 90, oversold: 10, period: 3 };
+    expect(run('kd-strategy', valley, strict).orders).toEqual([]);
+  });
+
+  it('should enter on a break of the longer channel and leave on one of the shorter', () => {
+    const { orders } = run('channel-strategy', HILL, { entry: 4, exit: 2 });
+    expect(describeOrders(orders)).toEqual([
+      [5, '做多'],
+      [9, '出場'],
+      [10, '做空'],
+    ]);
+  });
+
+  it('should buy as the price comes back into the bands from below', () => {
+    const dip = makeBars([10, 10.4, 9.8, 10.2, 9.9, 6, 9, 10, 10.2, 14, 11, 10]);
+    const { orders } = run('bollinger-strategy', dip, { length: 5, width: 1.5 });
+    expect(describeOrders(orders)).toEqual([
+      [7, '做多'],
+      [11, '做空'],
+    ]);
+  });
+});
+
+describe('the X48 strategy', () => {
+  const settings = { fastLength: 1, slowLength: 3 };
+
+  it('should go long and short at the crossings, with the money of the script', () => {
+    const { orders, result } = run('x48-strategy', HILL, settings);
+    expect(describeOrders(orders)).toEqual([
+      [5, 'Long'],
+      [9, 'Short'],
+    ]);
+    expect(orders[0].quantity).toBeCloseTo(20 / 12, 10);
+    expect(result?.capital).toBe(200);
+  });
+
+  it('should only sell what it holds in spot mode', () => {
+    const { orders } = run('x48-strategy', HILL, { ...settings, isSpotOnly: true });
+    expect(describeOrders(orders)).toEqual([
+      [5, 'Long'],
+      [9, '🎃'],
+    ]);
+  });
+
+  it('should leave a long early where the fast line falls below the middle one', () => {
+    const dip = makeBars([...FLAT, 14, 18, 22, 26, 23, 24, 25, 26]);
+    const { orders } = run('x48-strategy', dip, {
+      fastLength: 1,
+      isMiddleUsed: true,
+      middleLength: 2,
+      slowLength: 8,
+    });
+    expect(describeOrders(orders)).toEqual([
+      [9, 'Long'],
+      [13, '🎃'],
+    ]);
+  });
+
+  it('should leave when the price turns back by the callback', () => {
+    const { orders } = run('x48-strategy', makeBars([...FLAT, 12, 14, 16, 18, 14, 16, 16]), {
+      callbackPercent: 20,
+      fastLength: 1,
+      isCallbackUsed: true,
+      slowLength: 8,
+    });
+    expect(describeOrders(orders)).toEqual([
+      [9, 'Long'],
+      [13, '❇️CALLBACK❇️'],
+    ]);
+  });
+
+  it("should take its profit under the script's own names", () => {
+    const { orders } = run('x48-strategy', HILL, { ...settings, stopLoss: 5, takeProfitLong: 10 });
+    expect(orders[1]).toMatchObject({ bar: 6, note: 'TP💚L', price: 16 });
+    const off = run('x48-strategy', HILL, { ...settings, isProtected: false, takeProfitLong: 10 });
+    expect(off.orders[1].note).toBe('Short');
+  });
+
+  it('should write out the results in its table', () => {
+    const texts = (params: IndicatorConfig['params']): string[] => {
+      const { output } = run('x48-strategy', HILL, { ...settings, ...params, feePercent: '0' });
+      const table = output.drawings?.[0] as IndicatorTableDrawing | undefined;
+      return table?.cells.map(({ text }) => text ?? '') ?? [];
+    };
+    // 20 / 12 units, from 14 to 10.
+    expect(texts({ isSpotOnly: true })).toEqual([
+      'Netprofit',
+      '-6.67\n-3.33 %',
+      'CloseTrade',
+      '1\nW: 0 | L: 1',
+      'Win',
+      '0 %',
+      'Factor',
+      '0',
+      'Drawdown',
+      '6.67',
+    ]);
+    expect(texts({ isTableShown: false })).toEqual([]);
+  });
+
+  it('should draw the swings a bar after they are confirmed, and back where they were', () => {
+    const { output } = run('x48-strategy', HILL, { swingLeft: 2, swingRight: 2 });
+    const read = (key: string): (number | null | undefined)[] =>
+      (output.series ?? []).map((point) => point?.[key]);
+    // The high of bar 7 is known at bar 9.
+    expect(read('high').indexOf(18)).toBe(10);
+    expect(read('highEarly').indexOf(18)).toBe(7);
+    // The latest low that held is the last of the flat bars.
+    expect(read('stop').filter((price) => price !== undefined)).toEqual([10]);
+    expect(output.series?.at(-1)?.stop).toBe(10);
+  });
+});

@@ -1,6 +1,6 @@
 import { computePriceLimits, priceStepAt } from '@tradecanvas/chart';
 import { describe, expect, it } from 'vite-plus/test';
-import { getMarketConfig, toSymbolInfo } from '../../chart/market-rules.ts';
+import { getMarketConfig, getPriceStep, toSymbolInfo } from '../../chart/market-rules.ts';
 import type { Instrument } from '../../market/types.ts';
 
 const TAIWAN_STOCK: Instrument = {
@@ -28,6 +28,23 @@ const CRYPTO: Instrument = {
   timeZone: 'UTC',
   type: 'crypto',
 };
+
+describe('getPriceStep', () => {
+  it('should widen with the price of a Taiwan stock', () => {
+    const steps = [9.99, 10, 50, 999, 1000].map((price) => getPriceStep(TAIWAN_STOCK, price));
+    expect(steps).toEqual([0.01, 0.05, 0.1, 1, 5]);
+  });
+
+  it('should give a fund its own steps', () => {
+    const fund = { ...TAIWAN_STOCK, type: 'etf' };
+    expect([49.99, 50].map((price) => getPriceStep(fund, price))).toEqual([0.01, 0.05]);
+  });
+
+  it('should be the tick anywhere else', () => {
+    expect(getPriceStep(CRYPTO, 50_000)).toBe(1e-8);
+    expect(getPriceStep(undefined, 50_000)).toBe(0.01);
+  });
+});
 
 describe('getMarketConfig', () => {
   it("should round a stock's limits inwards to the price step, as the exchange does", () => {

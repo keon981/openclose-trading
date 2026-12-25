@@ -48,7 +48,7 @@ body {
 }
 
 /* The settings of the moving averages: a row for each line, as TradingView lays them out. */
-:root .tcw-settings-section:has(option[value='VWMA']) {
+:root .tcw-settings-section:has(> :nth-child(2) option[value='VWMA']) {
   display: grid;
   gap: 8px;
   grid-template-columns: auto minmax(0, 5fr) minmax(0, 4fr) minmax(0, 3fr) auto;

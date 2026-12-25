@@ -15,6 +15,16 @@ const TAIWAN_FUND_STEPS = [{ from: 50, step: 0.05 }];
 const TAIWAN_LIMIT_PERCENT = 10;
 const TAIWAN_BOARD_LOT = 1000;
 
+/** The least a price can move by. */
+export const getPriceStep = (
+  { currency, minTick = 0.01, type }: { currency?: string; minTick?: number; type?: string } = {},
+  price: number,
+): number => {
+  const steps = type === 'etf' ? TAIWAN_FUND_STEPS : TAIWAN_STOCK_STEPS;
+  const isTaiwanese = currency === 'TWD' && (type === 'etf' || type === 'stock');
+  return (isTaiwanese && steps.findLast(({ from }) => price >= from)?.step) || minTick;
+};
+
 const countDecimals = (tick: number): number => {
   const [, exponent = '0'] = tick.toExponential().split('e');
   const digits = tick.toExponential().split('e')[0].split('.')[1]?.length ?? 0;
