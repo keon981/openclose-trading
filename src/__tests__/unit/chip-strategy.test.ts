@@ -5,6 +5,7 @@ import { CHIP_STRATEGY } from '../../chart/chip-strategy.ts';
 import { createStrategy } from '../../chart/strategy-indicator.ts';
 import type { ChipDay } from '../../market/chips.ts';
 import type { Bar } from '../../market/types.ts';
+import { CLOSED_CHART } from '../__mocks__/chart-context.ts';
 
 const { fetch } = vi.hoisted(() => ({ fetch: vi.fn<() => Promise<unknown>>() }));
 vi.mock('void/client', () => ({ fetch }));
@@ -62,7 +63,7 @@ const run = async (
 ): Promise<StrategyResult | undefined> => {
   fetch.mockResolvedValueOnce({ data: days, ok: true });
   const store = new BacktestStore();
-  const strategy = createStrategy(CHIP_STRATEGY, store);
+  const strategy = createStrategy(CHIP_STRATEGY, store, CLOSED_CHART);
   const recompute = vi.fn<(asked: IndicatorConfig) => void>();
   const disconnect = strategy.connect?.({ alert: () => {}, recompute });
   expect(strategy.calculate(bars, config).pending).toBe(true);
@@ -140,11 +141,11 @@ describe('the strategy of the institutions', () => {
     expect(empty).toMatchObject({ backtest: { orders: [] }, note: '還沒有籌碼資料' });
 
     const store = new BacktestStore();
-    const { drawings } = createStrategy(CHIP_STRATEGY, store).calculate(
+    const { drawings } = createStrategy(CHIP_STRATEGY, store, CLOSED_CHART).calculate(
       makeDailyBars(makeDays(nets)),
       { ...makeConfig('F'), symbol: { currency: 'USD', symbol: 'AAPL', type: 'stock' } },
     );
-    expect(drawings).toHaveLength(1);
+    expect(drawings?.[0]).toMatchObject({ cells: [{ text: '只有台股的個股與 ETF 有籌碼資料' }] });
     expect(store.getSnapshot().get('one')).toMatchObject({
       backtest: { orders: [] },
       note: '只有台股的個股與 ETF 有籌碼資料',

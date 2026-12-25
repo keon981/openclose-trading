@@ -8,6 +8,7 @@ import { TIMEFRAMES, type Timeframe } from '../market/types.ts';
 import type { StoredLayoutSummary } from '../rpc/personal-data.ts';
 import { addAdjustmentSwitch } from './adjustment-switch.ts';
 import type { BacktestStore } from './backtest-store.ts';
+import type { ChartContext } from './chart-context.ts';
 import { readNotes, writeNotes } from './chart-notes.ts';
 import { createChipIndicators } from './chip-indicators.ts';
 import { createDataFeed, type MarketFeed } from './data-feed.ts';
@@ -192,7 +193,7 @@ export const createMarketWidget = (
       void widget.setTimeframe('1d');
     }
   };
-  const snrIndicator = createSnrIndicator({
+  const context: ChartContext = {
     hasMadeUpBars: () => !widget.getChart().isTimeAligned(),
     isLastBarClosed: (bar, { exchangeTimeZone = 'UTC', interval, symbol: shown }) => {
       const quote = quotes.get(shown?.symbol ?? '');
@@ -203,7 +204,7 @@ export const createMarketWidget = (
         timeframe: interval,
       });
     },
-  });
+  };
 
   const widget: ChartWidget = new ChartWidget(container, {
     chartOptions: {
@@ -232,10 +233,10 @@ export const createMarketWidget = (
     plugins: [
       maIndicator,
       kdIndicator,
-      snrIndicator,
+      createSnrIndicator(context),
       ...createChipIndicators(),
       createPositionIndicator(),
-      ...STRATEGIES.map((strategy) => createStrategy(strategy, backtests)),
+      ...STRATEGIES.map((strategy) => createStrategy(strategy, backtests, context)),
     ].map((plugin) => ({ kind: 'indicator', plugin })),
     symbol,
     theme: isDarkTheme(theme) ? LIGHT_CHART_THEME : DARK_CHART_THEME,

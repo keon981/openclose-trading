@@ -13,9 +13,9 @@ import {
   describePeriod,
   describeProperties,
   protect,
-  type StrategyDefinition,
   type StrategyPlan,
 } from './strategy-indicator.ts';
+import { showStatus } from './strategy-status.ts';
 
 type Line = (number | undefined)[];
 
@@ -186,7 +186,7 @@ const RULES: ClassicStrategy[] = [
   },
 ];
 
-const DIRECTIONS = { both: '多空都做', long: '只做多', short: '只做空' };
+export const DIRECTIONS = { both: '多空都做', long: '只做多', short: '只做空' };
 
 export const COMMON_INPUTS = {
   direction: { default: DIRECTIONS.both, label: '方向', options: Object.values(DIRECTIONS) },
@@ -239,8 +239,8 @@ export const planTrades = (
   };
 };
 
-export const CLASSIC_STRATEGIES = RULES.map(
-  ({ inputs, read, ...descriptor }): StrategyDefinition<typeof COMMON_INPUTS> => ({
+export const CLASSIC_STRATEGIES = RULES.map(({ inputs, read, ...descriptor }) =>
+  showStatus<typeof COMMON_INPUTS>({
     ...descriptor,
     inputs: { ...inputs, ...COMMON_INPUTS },
     plan: (bars, values, { params }) =>

@@ -17,13 +17,14 @@ import {
 import {
   runBacktest,
   type AccountRules,
-  type Backtest,
   type Decision,
+  type Order,
   type Position,
   type Strategy,
 } from '../market/backtest.ts';
 import { getTradingCosts } from '../market/trading-costs.ts';
-import type { BacktestStore } from './backtest-store.ts';
+import type { BacktestStore, StrategyResult } from './backtest-store.ts';
+import type { ChartContext } from './chart-context.ts';
 import { getPriceStep } from './market-rules.ts';
 import { drawOrderMarks, type OrderMark } from './order-marks.ts';
 
@@ -34,9 +35,11 @@ type Inputs = Record<string, DefinedIndicatorInput>;
 export interface StrategyPlan {
   decide: Strategy;
   /** What it draws besides its lines and its orders. */
-  draw?: (backtest: Backtest) => IndicatorDrawing[];
+  draw?: (result: StrategyResult) => IndicatorDrawing[];
   /** What its plots are drawn from, bar by bar. */
   lines?: Record<string, Column>;
+  /** The orders it points out on the chart. */
+  mark?: (orders: Order[]) => OrderMark[];
   /** What to know about the results. */
   note?: string;
   /** What its plots are coloured and broken by. Kept apart: an alert is offered on every line. */
@@ -48,13 +51,18 @@ export interface StrategyDefinition<Own extends Inputs = Inputs> extends Pick<
   IndicatorDescriptor,
   'defaultStyle' | 'fills' | 'id' | 'name' | 'plots' | 'shortName'
 > {
-  /** The script's own signs for its entries, by what the orders are called. */
-  bubbles?: Record<string, OrderMark['bubble']>;
   /** For one that loads something of its own: the chart is what calculates it again. */
   connect?: IndicatorPlugin['connect'];
+  /** For the strategy version of an indicator: it has all its settings, alerts and drawings. */
+  indicator?: (context: ChartContext) => IndicatorPlugin;
   inputs: Own;
-  /** Null until what it needs is in. */
-  plan(bars: DataSeries, inputs: InputsOf<Own>, config: IndicatorConfig): StrategyPlan | null;
+  /** Null until what it needs is in. `shown` is what its indicator made of the bars. */
+  plan(
+    bars: DataSeries,
+    inputs: InputsOf<Own>,
+    config: IndicatorConfig,
+    shown?: IndicatorOutput,
+  ): StrategyPlan | null;
 }
 
 const STRATEGIES = { id: 'strategies', label: '策略' };
@@ -162,31 +170,37 @@ const readRules = (
   };
 };
 
-/** A strategy on the chart: traded over the bars loaded, its orders marked as TradingView does. */
+/** A strategy on the chart, traded over the bars loaded. */
 class StrategyIndicator extends IndicatorBase {
   readonly connect: IndicatorPlugin['connect'];
   override descriptor: IndicatorDescriptor;
+  private readonly indicator?: IndicatorPlugin;
 
   constructor(
     private readonly definition: StrategyDefinition,
     private readonly store: BacktestStore,
+    context: ChartContext,
   ) {
     super();
-    const { defaultStyle, fills, id, inputs, name, plots = [], shortName } = definition;
+    const { fills, id, inputs, name, plots = [], shortName } = definition;
     this.connect = definition.connect;
+    this.indicator = definition.indicator?.(context);
+    const shown = this.indicator?.descriptor;
     this.descriptor = {
-      alertConditions: FILLS,
+      alertConditions: [...(shown?.alertConditions ?? []), ...FILLS],
       category: STRATEGIES,
-      defaultConfig: Object.fromEntries(
-        Object.entries(inputs).map(([key, input]) => [key, input.default]),
-      ),
-      defaultStyle,
+      defaultConfig: {
+        ...shown?.defaultConfig,
+        ...Object.fromEntries(Object.entries(inputs).map(([key, input]) => [key, input.default])),
+      },
+      defaultStyle: definition.defaultStyle ?? shown?.defaultStyle,
       fills,
       id,
-      inputs,
+      inputs: { ...shown?.inputs, ...inputs },
       name,
       placement: 'overlay',
-      plots,
+      plots: [...(shown?.plots ?? []), ...plots],
+      readsChartColors: true,
       readsInterval: true,
       readsSymbol: true,
       shortName,
@@ -202,14 +216,15 @@ class StrategyIndicator extends IndicatorBase {
       return empty;
     }
     const inputs = { ...this.descriptor.defaultConfig, ...config.params };
-    const plan = this.definition.plan(bars, inputs as InputsOf<Inputs>, config);
+    const shown = this.indicator?.calculate(bars, config);
+    const plan = this.definition.plan(bars, inputs as InputsOf<Inputs>, config, shown);
     if (!plan) {
       return { ...empty, pending: true };
     }
-    const { decide, draw, lines = {}, looks = {}, note, palette } = plan;
+    const { decide, draw, lines = {}, looks = {}, mark, note, palette } = plan;
     const rules = readRules(inputs as unknown as Properties, symbol);
     const backtest = runBacktest(bars, decide, rules);
-    this.store.publish({
+    const result: StrategyResult = {
       backtest,
       bars: bars.length,
       capital: rules.capital,
@@ -224,7 +239,8 @@ class StrategyIndicator extends IndicatorBase {
       timeframe: interval,
       timeZone: getCalendarZone(config),
       to: last.time,
-    });
+    };
+    this.store.publish(result);
 
     const fills = new Set(
       backtest.orders.map(({ bar, isBuy, isEntry }) => {
@@ -232,15 +248,15 @@ class StrategyIndicator extends IndicatorBase {
         return `${isEntry ? entry : 'exited'}:${bar}`;
       }),
     );
-    const shown = Object.entries(lines);
+    const drawn = Object.entries(lines);
     const hidden = Object.entries(looks);
     const series = bars.map(({ time }, index) => {
       const look: IndicatorValue = {};
       for (const [key, column] of hidden) {
         look[key] = column[index];
       }
-      const point: IndicatorValue = Object.create(look);
-      for (const [key, column] of shown) {
+      const point: IndicatorValue = Object.assign(Object.create(look), shown?.series?.[index]);
+      for (const [key, column] of drawn) {
         if (column[index] !== undefined) {
           point[key] = column[index];
         }
@@ -251,17 +267,32 @@ class StrategyIndicator extends IndicatorBase {
       values.set(time, point);
       return point;
     });
-    const marks = backtest.orders.map((order): OrderMark => ({
-      ...order,
-      bubble: this.definition.bubbles?.[order.note],
-      high: bars[order.bar].high,
-      low: bars[order.bar].low,
-    }));
-    return { drawings: draw?.(backtest), meta: { marks }, palette, series, values };
+    return {
+      drawings: [...(shown?.drawings ?? []), ...(draw?.(result) ?? [])],
+      meta: {
+        marks: mark?.(backtest.orders).map((order) => ({
+          ...order,
+          written: [order.bar - 1, order.bar]
+            .filter((bar) => this.isWrittenAt(shown?.series?.[bar], order.isBuy))
+            .map((bar) => bars[bar]),
+        })),
+      },
+      palette: palette ?? shown?.palette,
+      series,
+      values,
+    };
   }
 
   release({ instanceId }: IndicatorConfig): void {
     this.store.remove(instanceId);
+  }
+
+  /** Whether its indicator writes at a bar, on the side where buys or sales are drawn. */
+  private isWrittenAt(point: IndicatorValue | null | undefined, isBuy: boolean): boolean {
+    const side = isBuy ? 'belowBar' : 'aboveBar';
+    return (this.indicator?.descriptor.plots ?? []).some(
+      ({ key, position, text }) => text && position === side && point?.[key] !== undefined,
+    );
   }
 
   override render(
@@ -281,4 +312,5 @@ class StrategyIndicator extends IndicatorBase {
 export const createStrategy = (
   definition: StrategyDefinition,
   store: BacktestStore,
-): IndicatorPlugin => new StrategyIndicator(definition, store);
+  context: ChartContext,
+): IndicatorPlugin => new StrategyIndicator(definition, store, context);

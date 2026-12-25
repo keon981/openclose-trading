@@ -10,7 +10,7 @@ import { fetchChipDays, findChipSource } from './chip-indicators.ts';
 import { COMMON_INPUTS, planTrades } from './classic-strategies.ts';
 import { getBarDate, writeNote } from './daily-indicator.ts';
 import { DayLoader } from './day-loader.ts';
-import type { StrategyDefinition } from './strategy-indicator.ts';
+import { showStatus } from './strategy-status.ts';
 
 const INPUTS = {
   buyDays: { default: 3, kind: 'int', label: '連買幾天就做多', min: 1 },
@@ -42,7 +42,7 @@ const findStreaks = (streaks: number[], known: number[], length: number): boolea
   });
 
 /** Goes along with an institution that keeps on buying a Taiwan stock, or selling it. */
-export const CHIP_STRATEGY: StrategyDefinition<typeof INPUTS> = {
+export const CHIP_STRATEGY = showStatus({
   connect: (host) => loader.connect(host),
   id: 'institution-strategy',
   inputs: INPUTS,
@@ -72,4 +72,4 @@ export const CHIP_STRATEGY: StrategyDefinition<typeof INPUTS> = {
     };
   },
   shortName: '法人連買連賣',
-};
+});

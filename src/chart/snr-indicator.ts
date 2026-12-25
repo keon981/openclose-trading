@@ -20,8 +20,8 @@ import {
   type IndicatorTableDrawing,
   type IndicatorValue,
   type InputsOf,
-  type OHLCBar,
 } from '@tradecanvas/chart';
+import type { ChartContext } from './chart-context.ts';
 import { fade, isDark, makeReadable } from './snr-colors.ts';
 import {
   analyzeZones,
@@ -34,13 +34,6 @@ import {
   type Zone,
   type ZoneAnalysis,
 } from './snr-zones.ts';
-
-export interface SnrContext {
-  /** Whether the chart draws bars that never traded, as Renko does, instead of the market's own. */
-  hasMadeUpBars: () => boolean;
-  /** Whether the newest bar is complete. Until then nothing on it counts. */
-  isLastBarClosed: (bar: OHLCBar, config: IndicatorConfig) => boolean;
-}
 
 const TEXT_SIZES = { large: 16, normal: 13, small: 11, tiny: 10 };
 const TITLE_SIZES = { large: 19, normal: 16, small: 13, tiny: 11 };
@@ -611,7 +604,7 @@ class SnrIndicator extends IndicatorBase {
     shortName: 'SNR 撐壓 Pro',
   };
 
-  constructor(private readonly context: SnrContext) {
+  constructor(private readonly context: ChartContext) {
     super();
   }
 
@@ -687,5 +680,5 @@ class SnrIndicator extends IndicatorBase {
   }
 }
 
-export const createSnrIndicator = (context: SnrContext): IndicatorPlugin =>
+export const createSnrIndicator = (context: ChartContext): IndicatorPlugin =>
   new SnrIndicator(context);

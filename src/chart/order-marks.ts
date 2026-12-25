@@ -1,9 +1,15 @@
-import { barIndexToX, priceToY, type Theme, type ViewportState } from '@tradecanvas/chart';
+import {
+  barIndexToX,
+  priceToY,
+  type OHLCBar,
+  type Theme,
+  type ViewportState,
+} from '@tradecanvas/chart';
 
 /** An order on the chart, drawn as TradingView draws a strategy's. */
 export interface OrderMark {
   bar: number;
-  /** A script's own sign for its entries, past the words. */
+  /** A sign past the words. */
   bubble?: { color: string; text: string };
   high: number;
   isBuy: boolean;
@@ -12,6 +18,8 @@ export interface OrderMark {
   note: string;
   price: number;
   quantity: number;
+  /** The bars by it that an indicator has written at, on its side. It starts past those words. */
+  written?: Pick<OHLCBar, 'high' | 'low'>[];
 }
 
 const BUY_COLOR = '#2962ff';
@@ -22,6 +30,8 @@ const ARROW_HEAD = 4;
 const BUBBLE = { height: 22, radius: 2, size: 13, tip: 6, width: 30 };
 const GAP = 4;
 const LINE_HEIGHT = 1.25;
+/** From a bar to the words of the chart's own markers: a marker at its largest and its gaps. */
+const MARKER_ROOM = 14;
 /** With less room than this for each order in view, their words would run into each other. */
 const ROOM_FOR_WORDS = 48;
 
@@ -110,11 +120,17 @@ export const drawOrderMarks = (
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   for (const mark of shown) {
-    const { bar, bubble, high, isBuy, isEntry, low, note, price, quantity } = mark;
+    const { bar, bubble, isBuy, isEntry, note, price, quantity, written = [] } = mark;
     const away = isBuy === Boolean(invertScale) ? -1 : 1;
     const place = `${bar}:${isBuy}`;
     const x = barIndexToX(bar, viewport);
-    let y = ends.get(place) ?? priceToY(isBuy ? low : high, viewport) + away * GAP;
+    const getReach = ({ high, low }: Pick<OHLCBar, 'high' | 'low'>): number =>
+      away * priceToY(isBuy ? low : high, viewport);
+    const start = Math.max(
+      getReach(mark),
+      ...written.map((neighbor) => getReach(neighbor) + MARKER_ROOM + lineHeight),
+    );
+    let y = ends.get(place) ?? away * (start + GAP);
 
     ctx.fillStyle = pickColor(mark);
     ctx.strokeStyle = pickColor(mark);

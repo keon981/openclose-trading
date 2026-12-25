@@ -110,6 +110,41 @@ Backtest strategy on the chart -> engine in the browser -> orders on the chart, 
 | `src/server/`        | Database access behind the routes                                           |
 | `src/__tests__/unit` | Unit tests                                                                  |
 
+## Adding a strategy
+
+A strategy is a file with its rules alone. `showStatus` puts what they did on the chart: an arrow at
+each order, the table of results, and the switches for both.
+
+```ts
+// src/chart/above-average-strategy.ts
+import { ta } from '@tradecanvas/chart';
+import { COMMON_INPUTS, planTrades } from './classic-strategies.ts';
+import { showStatus } from './strategy-status.ts';
+
+export const ABOVE_AVERAGE_STRATEGY = showStatus({
+  id: 'above-average-strategy',
+  inputs: { length: { default: 20, kind: 'int', label: '均線長度', min: 1 }, ...COMMON_INPUTS },
+  name: '站上均線策略',
+  plan(bars, inputs) {
+    const close = bars.map((bar) => bar.close);
+    const average = ta.sma(close, inputs.length);
+    const long = ta.crossover(close, average);
+    const short = ta.crossunder(close, average);
+    return planTrades(bars, { lines: { average }, long, short }, inputs);
+  },
+  plots: [{ color: 0, key: 'average', title: '均線' }],
+  shortName: '站上均線',
+});
+```
+
+Add it to the list in `src/chart/strategies.ts`, and it is in the menu of the backtest tab.
+`planTrades` takes care of the direction, take profit, stop loss and period among `COMMON_INPUTS`. A
+strategy with rules it cannot express returns its own `decide`, as `x48-strategy.ts` does.
+
+The strategy version of an indicator names it as its `indicator`, as `snr-strategy.ts` does. It has all
+of the indicator's settings, alerts and drawings, and `plan` is given what the indicator made of the
+bars.
+
 ## Known limits
 
 - Yahoo's Taiwan prices are 20 minutes late. The status bar shows the delay of each symbol.
@@ -135,6 +170,6 @@ script [Adaptive SNR & S/R Pro \[W.AIgo\]](https://tw.tradingview.com/script/CHc
 win1081402, under the [Mozilla Public License 2.0](https://mozilla.org/MPL/2.0/). See
 [the notes on the port](docs/research/snr-indicator.md).
 
-`src/chart/x48-strategy.ts` is a port of the TradingView scripts
+`src/chart/x48-strategy.ts` and `strategy-status.ts` are ports of the TradingView scripts
 [X48 - Strategy and X48_LibaryStrategyStatus](https://tw.tradingview.com/script/Vg4LmYYm-X48-LibaryStrategyStatus/)
 by X4815162342, under the same license. See [the notes on the port](docs/research/x48-strategy.md).

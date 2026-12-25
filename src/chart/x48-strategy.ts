@@ -2,8 +2,8 @@
  * This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy of
  * the MPL was not distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/.
  *
- * Ported to TypeScript from the Pine Scripts "X48 - Strategy | MA Multi Type Cross + TPSL + Swing +
- * Surfing&Diving| Future&Spot | V.3.6" and "X48_LibaryStrategyStatus", © X4815162342:
+ * Ported to TypeScript from the Pine Script "X48 - Strategy | MA Multi Type Cross + TPSL + Swing +
+ * Surfing&Diving| Future&Spot | V.3.6", © X4815162342:
  * https://tw.tradingview.com/script/Vg4LmYYm-X48-LibaryStrategyStatus/
  */
 import {
@@ -12,28 +12,24 @@ import {
   type DefinedIndicatorInput,
   type IndicatorConfig,
   type IndicatorPlot,
-  type IndicatorTableDrawing,
   type InputsOf,
 } from '@tradecanvas/chart';
-import type { Backtest, Decision, Position } from '../market/backtest.ts';
-import { summarizeTrades } from '../market/backtest-report.ts';
+import type { Decision, Position } from '../market/backtest.ts';
 import { AVERAGE_SOURCES, calculateAverage, getColumns } from './moving-average.ts';
-import { fade } from './snr-colors.ts';
 import {
   createPeriodCheck,
   describePeriod,
   describeProperties,
   getCalendarZone,
   protect,
-  type StrategyDefinition,
   type StrategyPlan,
 } from './strategy-indicator.ts';
+import { showStatus } from './strategy-status.ts';
 
 type Column = (number | undefined)[];
 
 /** Pine's own colours. */
 const AQUA = '#00bcd4';
-const BLACK = '#363a45';
 const BLUE = '#2962ff';
 const GREEN = '#4caf50';
 const LIME = '#00e676';
@@ -50,17 +46,6 @@ const PALETTE = [LIME, RED, YELLOW, BLUE, WHITE, 'transparent'];
 const [IN_LIME, IN_RED, IN_YELLOW, IN_BLUE, IN_WHITE, UNSEEN] = PALETTE.keys();
 
 const AVERAGE_TYPES = ['SMA', 'EMA', 'WMA', 'HMA', 'RMA', 'VWMA'];
-const TABLE_POSITIONS: Record<string, IndicatorTableDrawing['position']> = {
-  右上: 'top-right',
-  右中: 'middle-right',
-  右下: 'bottom-right',
-  中上: 'top-center',
-  正中: 'middle-center',
-  中下: 'bottom-center',
-  左中: 'middle-left',
-  左下: 'bottom-left',
-};
-const TABLE_SIZES: Record<string, number> = { 自動: 13, 極小: 10, 小: 11, 標準: 13 };
 /** Closes of the month so far and of the four before it. */
 const TRAILING_MONTHS = 5;
 
@@ -101,10 +86,6 @@ const INPUTS = {
   isStopShown: { default: true, label: '最近低點停損線' },
   isTrailingShown: { default: false, label: '移動停利停損線' },
   isPainted: { default: true, label: '均線間填色' },
-  isTableShown: { default: true, label: '績效表' },
-  tablePosition: { default: '中下', label: '績效表位置', options: Object.keys(TABLE_POSITIONS) },
-  tableSize: { default: '自動', label: '績效表字級', options: Object.keys(TABLE_SIZES) },
-  tableColor: { default: BLUE, kind: 'color', label: '績效表標題底色' },
   ...describeProperties({
     capital: '200',
     costs: '自訂',
@@ -210,36 +191,6 @@ const averageMonths = (bars: DataSeries, config: IndicatorConfig): Column => {
   );
 };
 
-const drawTable = (
-  { capital, tableColor, tablePosition, tableSize }: Inputs,
-  { maxDrawdown, trades }: Backtest,
-): IndicatorTableDrawing => {
-  const { count, losses, netProfit, profitFactor, wins, winRate } = summarizeTrades(trades);
-  const write = (value: number, digits = 2): string =>
-    value.toLocaleString('en-US', { maximumFractionDigits: digits });
-  const tone = netProfit < 0 ? RED : WHITE;
-  const share = (netProfit / Number(capital.replaceAll(',', ''))) * 100;
-  const columns = [
-    { text: `${write(netProfit)}\n${write(share)} %`, title: 'Netprofit', tone },
-    { text: `${write(count)}\nW: ${wins} | L: ${losses}`, title: 'CloseTrade', tone: WHITE },
-    { text: winRate === null ? '—' : `${write(winRate)} %`, title: 'Win', tone: WHITE },
-    { text: profitFactor === null ? '—' : write(profitFactor, 3), title: 'Factor', tone },
-    { text: write(maxDrawdown), title: 'Drawdown', tone: RED },
-  ];
-  const size = TABLE_SIZES[tableSize];
-  return {
-    borderColor: BLACK,
-    cells: columns.flatMap(({ text, title, tone: textColor }, column) => [
-      { color: fade(tableColor, 80), column, row: 0, size, text: title, textColor: WHITE },
-      { color: fade(BLACK, 30), column, row: 1, size, text, textColor },
-    ]),
-    columns: columns.length,
-    kind: 'table',
-    position: TABLE_POSITIONS[tablePosition],
-    rows: 2,
-  };
-};
-
 const plan = (bars: DataSeries, inputs: Inputs, config: IndicatorConfig): StrategyPlan => {
   const columns = getColumns(bars);
   const { close, high, low } = columns;
@@ -336,7 +287,6 @@ const plan = (bars: DataSeries, inputs: Inputs, config: IndicatorConfig): Strate
 
   return {
     decide,
-    draw: (backtest) => (inputs.isTableShown ? [drawTable(inputs, backtest)] : []),
     lines: {
       ...(inputs.isFastShown || isPainted ? { fast } : {}),
       ...(inputs.isMiddleUsed ? { middle } : {}),
@@ -386,11 +336,7 @@ const plan = (bars: DataSeries, inputs: Inputs, config: IndicatorConfig): Strate
   };
 };
 
-export const X48_STRATEGY: StrategyDefinition<typeof INPUTS> = {
-  bubbles: {
-    Long: { color: GREEN, text: '🌙' },
-    Short: { color: RED, text: '👻' },
-  },
+export const X48_STRATEGY = showStatus({
   defaultStyle: { colors: DRAWN.map(({ hex }) => hex) },
   fills: ['slow', 'middle'].map((other) => ({
     between: ['fast', other],
@@ -405,4 +351,4 @@ export const X48_STRATEGY: StrategyDefinition<typeof INPUTS> = {
   plan,
   plots: DRAWN.map(({ hex: _hex, ...plot }, color) => ({ ...plot, color })),
   shortName: 'X48 策略',
-};
+});

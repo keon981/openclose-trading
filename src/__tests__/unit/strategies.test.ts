@@ -1,10 +1,11 @@
-import type { IndicatorConfig, IndicatorOutput, IndicatorTableDrawing } from '@tradecanvas/chart';
+import type { IndicatorConfig, IndicatorOutput } from '@tradecanvas/chart';
 import { describe, expect, it } from 'vite-plus/test';
 import { BacktestStore, type StrategyResult } from '../../chart/backtest-store.ts';
 import { STRATEGIES } from '../../chart/strategies.ts';
 import { createStrategy } from '../../chart/strategy-indicator.ts';
 import type { Order } from '../../market/backtest.ts';
 import type { Bar } from '../../market/types.ts';
+import { CLOSED_CHART } from '../__mocks__/chart-context.ts';
 
 const DAY = 24 * 60 * 60_000;
 const START = Date.UTC(2026, 0, 1);
@@ -30,7 +31,7 @@ const run = (
     throw new Error(`No strategy ${id}`);
   }
   const store = new BacktestStore();
-  const output = createStrategy(definition, store).calculate(bars, {
+  const output = createStrategy(definition, store, CLOSED_CHART).calculate(bars, {
     id,
     instanceId: 'one',
     interval: '1d',
@@ -63,7 +64,7 @@ describe('the strategies', () => {
   it('should do nothing without bars or a symbol', () => {
     expect(run('ma-cross-strategy', []).result).toBeUndefined();
     const store = new BacktestStore();
-    const strategy = createStrategy(STRATEGIES[0], store);
+    const strategy = createStrategy(STRATEGIES[0], store, CLOSED_CHART);
     strategy.calculate(HILL, { id: STRATEGIES[0].id, instanceId: 'one', params: {} });
     expect(store.getSnapshot().size).toBe(0);
   });
@@ -78,7 +79,7 @@ describe('the strategies', () => {
 
   it('should forget a strategy that is taken off the chart', () => {
     const store = new BacktestStore();
-    const strategy = createStrategy(STRATEGIES[0], store);
+    const strategy = createStrategy(STRATEGIES[0], store, CLOSED_CHART);
     const config = {
       id: STRATEGIES[0].id,
       instanceId: 'one',
@@ -233,28 +234,6 @@ describe('the X48 strategy', () => {
     expect(orders[1]).toMatchObject({ bar: 6, note: 'TP💚L', price: 16 });
     const off = run('x48-strategy', HILL, { ...settings, isProtected: false, takeProfitLong: 10 });
     expect(off.orders[1].note).toBe('Short');
-  });
-
-  it('should write out the results in its table', () => {
-    const texts = (params: IndicatorConfig['params']): string[] => {
-      const { output } = run('x48-strategy', HILL, { ...settings, ...params, feePercent: '0' });
-      const table = output.drawings?.[0] as IndicatorTableDrawing | undefined;
-      return table?.cells.map(({ text }) => text ?? '') ?? [];
-    };
-    // 20 / 12 units, from 14 to 10.
-    expect(texts({ isSpotOnly: true })).toEqual([
-      'Netprofit',
-      '-6.67\n-3.33 %',
-      'CloseTrade',
-      '1\nW: 0 | L: 1',
-      'Win',
-      '0 %',
-      'Factor',
-      '0',
-      'Drawdown',
-      '6.67',
-    ]);
-    expect(texts({ isTableShown: false })).toEqual([]);
   });
 
   it('should draw the swings a bar after they are confirmed, and back where they were', () => {
