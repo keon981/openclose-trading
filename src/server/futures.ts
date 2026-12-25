@@ -3,6 +3,7 @@ import { futuresPrice } from '../../db/schema.ts';
 import { mergeBars, startOfPeriod } from '../market/bars.ts';
 import {
   getFuturesQuote,
+  isBeforeOpening,
   readFuturesSource,
   type ContractSession,
 } from '../market/taiwan-futures.ts';
@@ -56,16 +57,21 @@ export const loadFuturesBars = async ({
 const loadQuote = async (instrument: Instrument): Promise<QuoteSnapshot | undefined> => {
   const { isDaySession, product } = readFuturesSource(instrument);
   const isWanted = sql`product = ${product} and (session = 'day' or ${!isDaySession})`;
-  const sessions = await queryRows<ContractSession>(sql`
-    select date::text as date, open, high, low, close, volume, session, settlement
-    from ${futuresPrice}
-    where ${isWanted} and contract = (
-      select contract from ${futuresPrice} where ${isWanted} order by date desc, contract limit 1
-    )
-    order by date desc, session
-    limit 4
-  `);
-  return getFuturesQuote(instrument.id, sessions);
+  const [sessions, [newest]] = await Promise.all([
+    queryRows<ContractSession>(sql`
+      select date::text as date, open, high, low, close, volume, session, settlement
+      from ${futuresPrice}
+      where ${isWanted} and contract = (
+        select contract from ${futuresPrice} where ${isWanted} order by date desc, contract limit 1
+      )
+      order by date desc, session
+      limit 4
+    `),
+    queryRows<{ date: string }>(sql`
+      select max(date)::text as date from ${futuresPrice} where product = ${product}
+    `),
+  ]);
+  return getFuturesQuote(instrument.id, sessions, isBeforeOpening(newest.date));
 };
 
 /** Where futures stand after the last session collected. */

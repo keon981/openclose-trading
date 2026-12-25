@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vite-plus/test';
 import {
   getFuturesQuote,
+  isBeforeOpening,
   readFuturesSource,
   TAIWAN_FUTURES,
   type ContractSession,
@@ -54,11 +55,27 @@ describe('TAIWAN_FUTURES', () => {
   });
 });
 
+describe('isBeforeOpening', () => {
+  it('should last from the end of a night over the holidays after it', () => {
+    expect(isBeforeOpening('2026-12-28', Date.parse('2026-12-25T10:00:00+08:00'))).toBe(true);
+    expect(isBeforeOpening('2026-12-28', Date.parse('2026-12-28T08:44:59+08:00'))).toBe(true);
+  });
+
+  it('should end when the day session opens', () => {
+    expect(isBeforeOpening('2026-12-28', Date.parse('2026-12-28T08:45:00+08:00'))).toBe(false);
+  });
+
+  it('should not cover the night that follows a day', () => {
+    expect(isBeforeOpening('2026-12-24', Date.parse('2026-12-24T20:00:00+08:00'))).toBe(false);
+  });
+});
+
 describe('getFuturesQuote', () => {
   it('should open a day with the night before it and close it with the day session', () => {
-    expect(getFuturesQuote('TXF1!', [DAY, NIGHT, DAY_BEFORE])).toMatchObject({
+    expect(getFuturesQuote('TXF1!', [DAY, NIGHT, DAY_BEFORE], false)).toMatchObject({
       change: 942,
       high: 38471,
+      isMarketClosed: false,
       last: 38306,
       low: 37272,
       open: 37450,
@@ -70,8 +87,9 @@ describe('getFuturesQuote', () => {
 
   it('should stand at the end of a night whose trading day is still to come', () => {
     const night = { ...NIGHT, close: 37988, date: '2026-12-28' };
-    expect(getFuturesQuote('TXF1!', [night, DAY, NIGHT])).toMatchObject({
+    expect(getFuturesQuote('TXF1!', [night, DAY, NIGHT], true)).toMatchObject({
       change: -299,
+      isMarketClosed: true,
       last: 37988,
       prevClose: 38287,
       time: Date.parse('2026-12-25T05:00:00+08:00'),
@@ -80,7 +98,7 @@ describe('getFuturesQuote', () => {
   });
 
   it('should leave the night out when it is not given one', () => {
-    expect(getFuturesQuote('TXFD1!', [DAY, DAY_BEFORE])).toMatchObject({
+    expect(getFuturesQuote('TXFD1!', [DAY, DAY_BEFORE], false)).toMatchObject({
       low: 37777,
       open: 37935,
       volume: 46609,
@@ -88,7 +106,7 @@ describe('getFuturesQuote', () => {
   });
 
   it('should have nothing to say without a settlement price to compare with', () => {
-    expect(getFuturesQuote('TXF1!', [])).toBeUndefined();
-    expect(getFuturesQuote('TXF1!', [DAY, NIGHT])).toBeUndefined();
+    expect(getFuturesQuote('TXF1!', [], false)).toBeUndefined();
+    expect(getFuturesQuote('TXF1!', [DAY, NIGHT], false)).toBeUndefined();
   });
 });

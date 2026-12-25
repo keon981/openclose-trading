@@ -68,12 +68,20 @@ export const TAIWAN_FUTURES: Instrument[] = FUTURES_PRODUCT_CODES.flatMap((produ
 });
 
 /**
+ * Whether the market has yet to open. A night counts towards the trading day after it, so the
+ * newest date with prices is the next day the market opens, however many holidays away.
+ */
+export const isBeforeOpening = (newestDate: string, now = Date.now()): boolean =>
+  now < Date.parse(`${newestDate}T08:45+08:00`);
+
+/**
  * Where a contract stands after its last session, against the settlement price of the day before.
  * `sessions` are its newest, the last day first and a day's own session before its night.
  */
 export const getFuturesQuote = (
   id: string,
   sessions: ContractSession[],
+  isMarketClosed: boolean,
 ): QuoteSnapshot | undefined => {
   const newest = sessions.at(0);
   const settled = sessions.find(
@@ -94,7 +102,7 @@ export const getFuturesQuote = (
     changePercent: (change / settled.settlement) * 100,
     high,
     id,
-    isMarketClosed: false,
+    isMarketClosed,
     last: close,
     low,
     open,

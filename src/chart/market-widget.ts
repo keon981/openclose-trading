@@ -194,12 +194,15 @@ export const createMarketWidget = (
   };
   const snrIndicator = createSnrIndicator({
     hasMadeUpBars: () => !widget.getChart().isTimeAligned(),
-    isLastBarClosed: (bar, { exchangeTimeZone = 'UTC', interval, symbol: shown }) =>
-      isNewestBarComplete(bar, {
+    isLastBarClosed: (bar, { exchangeTimeZone = 'UTC', interval, symbol: shown }) => {
+      const quote = quotes.get(shown?.symbol ?? '');
+      return isNewestBarComplete(bar, {
         calendar: { timeZone: exchangeTimeZone, type: shown?.type },
-        isMarketClosed: quotes.get(shown?.symbol ?? '')?.isMarketClosed ?? false,
+        // A night of Taiwan's futures closes before the day it counts towards has begun.
+        isMarketClosed: quote?.isMarketClosed === true && (quote.time ?? 0) >= bar.time,
         timeframe: interval,
-      }),
+      });
+    },
   });
 
   const widget: ChartWidget = new ChartWidget(container, {
