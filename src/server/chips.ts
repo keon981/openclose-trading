@@ -1,6 +1,7 @@
-import { sql } from 'void/db';
-import { institutionFlow, marginBalance } from '../../db/schema.ts';
+import { asc, db, eq, sql } from 'void/db';
+import { holderDistribution, institutionFlow, marginBalance } from '../../db/schema.ts';
 import type { ChipDay } from '../market/chips.ts';
+import type { HolderDistribution } from '../market/fundamentals.ts';
 import { queryRows } from './query.ts';
 
 /** Every day collected for a Taiwan stock, oldest first. */
@@ -16,3 +17,11 @@ export const loadChipDays = (symbol: string): Promise<ChipDay[]> =>
     full join (select * from ${marginBalance} where symbol = ${symbol}) as balance using (date)
     order by date
   `);
+
+/** Every week collected for a Taiwan stock, oldest first. */
+export const loadHolderWeeks = (symbol: string): Promise<HolderDistribution[]> =>
+  db
+    .select()
+    .from(holderDistribution)
+    .where(eq(holderDistribution.symbol, symbol))
+    .orderBy(asc(holderDistribution.date));

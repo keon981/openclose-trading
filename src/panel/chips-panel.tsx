@@ -1,11 +1,14 @@
 import { BarChart, EquityCurveChart, type Theme } from '@tradecanvas/chart';
 import { PlusIcon } from 'lucide-react';
 import type { ReactNode } from 'react';
+import { fetch } from 'void/client';
 import { Button } from '#components/ui/button';
 import { TableBody, TableCell, TableHead, TableHeader, TableRow } from '#components/ui/table';
 import { fetchChipDays } from '../chart/chip-indicators.ts';
 import { FALL_COLOR, RISE_COLOR } from '../chart/theme.ts';
-import { countStreak, type ChipDay } from '../market/chips.ts';
+import { countStreak, groupHolders, type ChipDay } from '../market/chips.ts';
+import type { HolderDistribution } from '../market/fundamentals.ts';
+import { unwrap } from '../rpc/envelope.ts';
 import { formatNumber, formatSigned, getTone } from './figures.ts';
 import { FiguresTable } from './figures-table.tsx';
 import { FinanceChart } from './finance-chart.tsx';
@@ -24,6 +27,12 @@ const INVESTORS: { id: Investor; name: string }[] = [
 const PERIODS = [1, 5, 20, 60];
 const CHART_DAYS = 60;
 const TABLE_DAYS = 120;
+
+const fetchHolderWeeks = async (
+  symbol: string,
+  signal: AbortSignal,
+): Promise<HolderDistribution[]> =>
+  unwrap(await fetch('/api/list-holder-weeks', { query: { symbol }, signal }));
 
 const getNet = (day: ChipDay, investor: Investor): number => {
   const { dealer, foreign, trust } = day;
@@ -139,6 +148,31 @@ function SummaryTable({ days }: { days: ChipDay[] }) {
   );
 }
 
+function HoldersTable({ weeks }: { weeks: HolderDistribution[] }) {
+  return (
+    <FiguresTable>
+      <TableHeader>
+        <TableRow>
+          <TableHead>股權分散（{weeks.at(-1)?.date.slice(5).replace('-', '/')}）</TableHead>
+          <TableHead>人數</TableHead>
+          <TableHead>持股比例</TableHead>
+          <TableHead>週增減</TableHead>
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        {groupHolders(weeks).map(({ change, holders, label, percent }) => (
+          <TableRow key={label}>
+            <TableCell>{label}</TableCell>
+            <TableCell>{formatNumber(holders)}</TableCell>
+            <TableCell>{percent.toFixed(2)}%</TableCell>
+            <TableCell className={getTone(change)}>{formatSigned(change)}</TableCell>
+          </TableRow>
+        ))}
+      </TableBody>
+    </FiguresTable>
+  );
+}
+
 function DaysTable({ days }: { days: ChipDay[] }) {
   const rows = days
     .map((day, index) => ({ before: days[index - 1] as ChipDay | undefined, day }))
@@ -200,6 +234,7 @@ export function ChipsPanel({ onIndicatorAdd, symbol, theme }: TabProps) {
     error,
     isLoading,
   } = useRequest(symbol, (signal) => fetchChipDays(symbol, signal));
+  const { data: weeks } = useRequest(symbol, (signal) => fetchHolderWeeks(symbol, signal));
 
   if (isLoading) {
     return null;
@@ -230,6 +265,7 @@ export function ChipsPanel({ onIndicatorAdd, symbol, theme }: TabProps) {
           </Button>
         </div>
         <SummaryTable days={days} />
+        {weeks?.length ? <HoldersTable weeks={weeks} /> : null}
         <div className="grid grid-cols-2 gap-3">
           {INVESTORS.map(({ id, name }) => (
             <SmallChart key={id} title={`${name}買賣超（張）`}>
