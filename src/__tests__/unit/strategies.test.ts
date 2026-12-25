@@ -5,6 +5,7 @@ import { STRATEGIES } from '../../chart/strategies.ts';
 import { createStrategy } from '../../chart/strategy-indicator.ts';
 import type { Order } from '../../market/backtest.ts';
 import type { Bar } from '../../market/types.ts';
+import { BTC_PERP_30M } from '../__mocks__/btc-perp-30m.ts';
 import { CLOSED_CHART } from '../__mocks__/chart-context.ts';
 
 const DAY = 24 * 60 * 60_000;
@@ -59,6 +60,18 @@ describe('the strategies', () => {
       expect(output.series).toHaveLength(HILL.length);
       expect(result).toMatchObject({ bars: 14, symbol: 'TEST', timeframe: '1d', timeZone: 'UTC' });
     }
+  });
+
+  it('should each put 15% of the initial capital in a trade, whatever came of those before', () => {
+    const counts = STRATEGIES.map(({ id }) => {
+      const { result } = run(id, BTC_PERP_30M);
+      const { backtest, capital } = result ?? { backtest: { trades: [] }, capital: 0 };
+      for (const { entry, quantity } of backtest.trades) {
+        expect(quantity * BTC_PERP_30M[entry.bar - 1].close).toBeCloseTo(capital * 0.15, 6);
+      }
+      return backtest.trades.length;
+    });
+    expect(counts.filter((count) => count > 1).length).toBeGreaterThan(5);
   });
 
   it('should do nothing without bars or a symbol', () => {
@@ -140,8 +153,8 @@ describe('a classic strategy', () => {
       capital: '1,400',
       costs: '自訂',
       feePercent: '1',
-      orderSize: '1',
-      orderUnit: '數量',
+      entrySize: '1',
+      entryUnit: '數量',
       slippage: '100',
     });
     expect(result?.capital).toBe(1400);
@@ -184,13 +197,13 @@ describe('a classic strategy', () => {
 describe('the X48 strategy', () => {
   const settings = { fastLength: 1, slowLength: 3 };
 
-  it('should go long and short at the crossings, with the money of the script', () => {
+  it('should go long and short at the crossings, with the capital of the script', () => {
     const { orders, result } = run('x48-strategy', HILL, settings);
     expect(describeOrders(orders)).toEqual([
       [5, 'Long'],
       [9, 'Short'],
     ]);
-    expect(orders[0].quantity).toBeCloseTo(20 / 12, 10);
+    expect(orders[0].quantity).toBeCloseTo((200 * 0.15) / 12, 10);
     expect(result?.capital).toBe(200);
   });
 

@@ -41,8 +41,8 @@ export interface AccountRules {
   getSlippage: (price: number) => number;
   /** What a move of one in price is worth for one unit. */
   pointValue: number;
-  /** What an entry is for: money, percent of the account, or units. */
-  size: { amount: number; unit: 'cash' | 'percent' | 'units' };
+  /** What an entry is for: percent of the capital, money, percent of the account by then, or units. */
+  size: { amount: number; unit: 'capital' | 'cash' | 'percent' | 'units' };
   /** Paid on every sale besides the fee, in percent of its value. */
   taxPercent: number;
 }
@@ -158,12 +158,14 @@ class Broker {
 
   /** How much an entry decided on at `price` is for. */
   getEntryQuantity(price: number): number {
-    const { pointValue, size } = this.rules;
+    const { capital, pointValue, size } = this.rules;
     const worth = this.getWorth(price);
     if (worth <= 0) {
       return 0;
     }
     switch (size.unit) {
+      case 'capital':
+        return ((capital / 100) * size.amount) / (price * pointValue);
       case 'cash':
         return size.amount / (price * pointValue);
       case 'percent':

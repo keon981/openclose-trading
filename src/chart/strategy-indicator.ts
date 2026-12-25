@@ -81,26 +81,30 @@ const FILLS = [
   { key: 'exited', title: '出場成交' },
 ];
 
-const SIZE_UNITS = { 金額: 'cash', 數量: 'units', '權益 %': 'percent' } as const;
+const SIZE_UNITS = {
+  '初始資金 %': 'capital',
+  金額: 'cash',
+  數量: 'units',
+  '權益 %': 'percent',
+} as const;
 const COSTS = { custom: '自訂', market: '依市場', none: '不計' };
 
 interface PropertyDefaults {
   capital: string;
   costs: string;
   feePercent: string;
-  size: string;
-  unit: keyof typeof SIZE_UNITS;
 }
 
 /**
  * The settings TradingView keeps under "Properties". Amounts are texts: the legend writes out the
- * first numbers among an indicator's settings, and those are to be the strategy's own.
+ * first numbers among an indicator's settings, and those are to be the strategy's own. Every trade is
+ * for the same money, a share of the initial capital, unless it is set otherwise.
  */
-export const describeProperties = ({ capital, costs, feePercent, size, unit }: PropertyDefaults) =>
+export const describeProperties = ({ capital, costs, feePercent }: PropertyDefaults) =>
   ({
     capital: { default: capital, kind: 'text', label: '初始資金' },
-    orderSize: { default: size, kind: 'text', label: '每次下單' },
-    orderUnit: { default: unit as string, label: '下單單位', options: Object.keys(SIZE_UNITS) },
+    entrySize: { default: '15', kind: 'text', label: '每次下單' },
+    entryUnit: { default: '初始資金 %', label: '下單單位', options: Object.keys(SIZE_UNITS) },
     costs: { default: costs, label: '交易成本', options: Object.values(COSTS) },
     feePercent: { default: feePercent, kind: 'text', label: '自訂：手續費 %（買賣都收）' },
     taxPercent: { default: '0', kind: 'text', label: '自訂：交易稅 %（賣出收）' },
@@ -151,7 +155,7 @@ export const protect = (
 };
 
 const readRules = (
-  { capital, costs, feePercent, orderSize, orderUnit, slippage, taxPercent }: Properties,
+  { capital, costs, entrySize, entryUnit, feePercent, slippage, taxPercent }: Properties,
   symbol: IndicatorConfig['symbol'],
 ): AccountRules => {
   const custom = { feePercent: readAmount(feePercent), taxPercent: readAmount(taxPercent) };
@@ -164,8 +168,8 @@ const readRules = (
     getSlippage: (price) => (steps > 0 ? steps * getPriceStep(symbol, price) : 0),
     pointValue: symbol?.pointValue ?? 1,
     size: {
-      amount: readAmount(orderSize),
-      unit: SIZE_UNITS[orderUnit as keyof typeof SIZE_UNITS],
+      amount: readAmount(entrySize),
+      unit: SIZE_UNITS[entryUnit as keyof typeof SIZE_UNITS],
     },
   };
 };

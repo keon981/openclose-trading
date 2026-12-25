@@ -86,13 +86,7 @@ const INPUTS = {
   isStopShown: { default: true, label: '最近低點停損線' },
   isTrailingShown: { default: false, label: '移動停利停損線' },
   isPainted: { default: true, label: '均線間填色' },
-  ...describeProperties({
-    capital: '200',
-    costs: '自訂',
-    feePercent: '0.1',
-    size: '20',
-    unit: '金額',
-  }),
+  ...describeProperties({ capital: '200', costs: '自訂', feePercent: '0.1' }),
 } satisfies Record<string, DefinedIndicatorInput>;
 
 type Inputs = InputsOf<typeof INPUTS>;

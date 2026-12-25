@@ -193,13 +193,7 @@ export const COMMON_INPUTS = {
   takeProfit: { default: '0', kind: 'text', label: '停利 %（0＝不設）' },
   stopLoss: { default: '0', kind: 'text', label: '停損 %（0＝不設）' },
   ...describePeriod({ from: '', to: '' }),
-  ...describeProperties({
-    capital: '1,000,000',
-    costs: '依市場',
-    feePercent: '0',
-    size: '100',
-    unit: '權益 %',
-  }),
+  ...describeProperties({ capital: '1,000,000', costs: '依市場', feePercent: '0' }),
 } satisfies Record<string, DefinedIndicatorInput>;
 
 export const planTrades = (

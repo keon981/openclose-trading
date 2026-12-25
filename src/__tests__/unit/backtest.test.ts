@@ -157,9 +157,22 @@ describe('runBacktest', () => {
     const bars = createBars(flat(50), flat(40), flat(40));
     const buy = (size: AccountRules['size']): number =>
       runBacktest(bars, follow({ 0: LONG }), { ...RULES, pointValue: 2, size }).orders[0].quantity;
+    expect(buy({ amount: 15, unit: 'capital' })).toBe(15);
     expect(buy({ amount: 20, unit: 'cash' })).toBe(0.2);
     expect(buy({ amount: 50, unit: 'percent' })).toBe(50);
     expect(buy({ amount: 3, unit: 'units' })).toBe(3);
+  });
+
+  it('should put the same money in every trade by the capital, and more or less by the account', () => {
+    const bars = createBars(flat(100), flat(100), flat(200), flat(200));
+    const decisions = { 0: LONG, 1: { exit: { note: 'Out', side: 'long' } }, 2: LONG } as const;
+    const list = (unit: AccountRules['size']['unit']): number[] =>
+      runBacktest(bars, follow(decisions), { ...RULES, size: { amount: 15, unit } }).trades.map(
+        ({ quantity }) => quantity,
+      );
+    // The first trade makes 1,500: 15% is then 1,500 of the capital, and 1,725 of the account.
+    expect(list('capital')).toEqual([15, 7.5]);
+    expect(list('percent')).toEqual([15, 8.625]);
   });
 
   it('should close a trade that has used up the account, and open no more', () => {
