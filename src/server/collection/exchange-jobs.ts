@@ -7,7 +7,7 @@ import {
   type TaiwanExchange,
 } from '../../market/daily-reports.ts';
 import { queryRows } from '../query.ts';
-import { SCREENING_DAYS } from '../screening.ts';
+import { CHIP_DAYS } from '../screening.ts';
 import {
   addDays,
   getTaiwanClock,
@@ -22,6 +22,9 @@ import {
 const DAILY_REPORTS = ['price', 'institution', 'margin'] as const;
 
 type DailyReport = (typeof DAILY_REPORTS)[number];
+
+/** The exchanges seen to have no prices of a past day that is not known to be a holiday. */
+export type EmptyDays = Record<string, TaiwanExchange[]>;
 
 interface DailyJob {
   date: string;
@@ -73,8 +76,12 @@ export const findMissingDates = (
   return missing;
 };
 
-/** The reports the screener lacks. Those of the newest day count as missing from before `since`. */
-const findDailyJobs = async (exchange: TaiwanExchange, since: number): Promise<DailyJob[]> => {
+/** The reports the screener lacks. The newest one of each kind counts as missing from before `since`. */
+const findDailyJobs = async (
+  exchange: TaiwanExchange,
+  since: number,
+  days: number,
+): Promise<DailyJob[]> => {
   const names = DAILY_REPORTS.map((kind) => getReportName(exchange, kind));
   const collected = await queryRows<CollectedReport>(sql`
     select report, date::text as date, row_count as "rowCount",
@@ -83,19 +90,17 @@ const findDailyJobs = async (exchange: TaiwanExchange, since: number): Promise<D
     where report = any(${sql.param(names)}::text[])
     order by date desc
   `);
-  const newest = collected.find(({ rowCount }) => rowCount > 0)?.date;
   const now = Date.now();
   const today = getTaiwanDate(now);
   const clock = getTaiwanClock(now);
 
   return DAILY_REPORTS.flatMap((kind) => {
     const name = getReportName(exchange, kind);
-    const known = collected.filter(
-      ({ collectedAt, date, report }) =>
-        report === name && !(date === newest && collectedAt < since),
-    );
+    const ofKind = collected.filter(({ report }) => report === name);
+    const newest = ofKind.find(({ rowCount }) => rowCount > 0);
+    const known = ofKind.filter((item) => item !== newest || item.collectedAt >= since);
     return findMissingDates(new Map(known.map(({ date, rowCount }) => [date, rowCount])), {
-      count: SCREENING_DAYS[kind],
+      count: { ...CHIP_DAYS, price: days }[kind],
       last: clock >= PUBLISHED_AT[kind] ? today : addDays(today, -1),
     }).map((date) => ({ date, kind }));
   }).toSorted(
@@ -171,30 +176,70 @@ const LOADERS: Record<
   },
 };
 
-const collectDay = async (exchange: TaiwanExchange, { date, kind }: DailyJob): Promise<boolean> => {
-  const { insert, rowCount } = await LOADERS[kind](exchange, date);
-  if (rowCount > 0) {
-    await saveReport({ date, report: getReportName(exchange, kind), rowCount }, insert);
-    return true;
-  }
-  if (kind !== 'price' || date === getTaiwanDate()) {
+/**
+ * Notes that `exchange` has no prices of a past day, and marks the day as a holiday of both once the
+ * other one was seen to have none either: they keep the same holidays, and an empty table alone can
+ * be an answer gone wrong. Each exchange is only asked for its own. Tells whether it was marked.
+ */
+const noteEmptyDay = async (
+  exchange: TaiwanExchange,
+  date: string,
+  emptyDays: EmptyDays,
+): Promise<boolean> => {
+  const other: TaiwanExchange = exchange === 'twse' ? 'tpex' : 'twse';
+  const names = [exchange, other].flatMap((name) =>
+    DAILY_REPORTS.map((kind) => getReportName(name, kind)),
+  );
+  const seen = new Set([...(emptyDays[date] ?? []), exchange]);
+  emptyDays[date] = [...seen];
+  const known = await queryRows<Pick<CollectedReport, 'report' | 'rowCount'>>(sql`
+    select report, row_count as "rowCount" from ${collection}
+    where report = any(${sql.param(names)}::text[]) and date = ${date}
+  `);
+  const hasTraded = known.some(({ rowCount }) => rowCount > 0);
+  const isOtherEmpty =
+    seen.has(other) || known.some(({ report }) => report === getReportName(other, 'price'));
+  if (hasTraded || !isOtherEmpty) {
     return false;
   }
   await db.transaction((transaction) =>
     markCollected(
       transaction,
-      DAILY_REPORTS.map((report) => ({ date, report: getReportName(exchange, report), rowCount })),
+      names.map((report) => ({ date, report, rowCount: 0 })),
     ),
   );
+  delete emptyDays[date];
   return true;
 };
 
-/** The daily reports an exchange still owes, in the order to ask for them. */
+const collectDay = async (
+  exchange: TaiwanExchange,
+  { date, kind }: DailyJob,
+  emptyDays: EmptyDays,
+): Promise<boolean> => {
+  const { insert, rowCount } = await LOADERS[kind](exchange, date);
+  if (rowCount > 0) {
+    await saveReport({ date, report: getReportName(exchange, kind), rowCount }, insert);
+    if (kind === 'price' && emptyDays[date]) {
+      emptyDays[date] = emptyDays[date].filter((name) => name !== exchange);
+    }
+    return true;
+  }
+  return kind === 'price' && date !== getTaiwanDate()
+    ? noteEmptyDay(exchange, date, emptyDays)
+    : false;
+};
+
+/**
+ * The daily reports an exchange still owes, in the order to ask for them: prices of `days` days. The
+ * jobs keep `emptyDays` up to date.
+ */
 export const findExchangeJobs = async (
   exchange: TaiwanExchange,
   since: number,
+  { days, emptyDays }: { days: number; emptyDays: EmptyDays },
 ): Promise<CollectionJob[]> =>
-  (await findDailyJobs(exchange, since)).map((job) => ({
+  (await findDailyJobs(exchange, since, days)).map((job) => ({
     key: `${job.kind}|${job.date}`,
-    run: () => collectDay(exchange, job),
+    run: () => collectDay(exchange, job, emptyDays),
   }));

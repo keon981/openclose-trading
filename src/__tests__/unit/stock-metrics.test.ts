@@ -50,6 +50,14 @@ describe('calculateMetrics', () => {
     expect(calculateMetrics(createHistory([5, 5]))).toMatchObject({ newHigh: 0, newLow: 0 });
   });
 
+  test('has no distance to the high and low of a year before there is one', () => {
+    const [short, year] = [239, 240].map((length) =>
+      calculateMetrics(createHistory(count(length, (index) => 100 + index))),
+    );
+    expect(short).toMatchObject({ newHigh: 238, toHigh: null, toLow: null });
+    expect(year).toMatchObject({ toHigh: -0.29, toLow: 242.42 });
+  });
+
   test('sees the averages cross on the day they do alone', () => {
     const turning = [...count(40, (index) => 100 - index), 90, 100];
     const crossings = [turning.slice(0, -1), turning, [...turning, 101]].map(
@@ -78,7 +86,10 @@ describe('calculateMetrics', () => {
           foreign: [9_000_000, -1_000_000, 1_000_000, 2_000_000, 3_000_000, 4_000_000],
           trust: [0, 0, 0, 0, -1_000_000, -2_000_000],
         },
-        holdings: [61.2, 62.5],
+        holdings: [
+          { date: '2026-12-18', percent: 61.2 },
+          { date: '2026-12-24', percent: 62.5 },
+        ],
         margins: [100, 90, 80, 90, 100, 120].map((margin) => ({ margin, short: 6 })),
       }),
     );
@@ -93,6 +104,20 @@ describe('calculateMetrics', () => {
       shortRatio: 5,
       trustStreak: -2,
     });
+  });
+
+  test.each([
+    ['the newest list lacks the level', '2026-12-18', 61.2, null, null],
+    ['the list before lacks it', '2026-12-18', null, 62.5, 62.5],
+    ['both lack it', '2026-12-18', null, null, null],
+    ['a week is missing in between', '2026-12-11', 61.2, 62.5, 62.5],
+  ])('has no weekly change when %s', (_reason, date, before, last, bigHolders) => {
+    const holdings = [
+      { date, percent: before },
+      { date: '2026-12-24', percent: last },
+    ];
+    const metrics = calculateMetrics(createHistory([10, 11], { holdings }));
+    expect(metrics).toMatchObject({ bigHolders, bigHoldersChange: null });
   });
 
   test('has no chips where there are no reports', () => {

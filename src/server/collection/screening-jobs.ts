@@ -9,7 +9,7 @@ import {
   screenMetric,
 } from '../../../db/schema.ts';
 import { queryRows } from '../query.ts';
-import { calculateAllMetrics, SCREENING_DAYS, SCREENING_REPORT } from '../screening.ts';
+import { calculateAllMetrics, CHIP_DAYS, SCREENING_REPORT } from '../screening.ts';
 import { findLastCollection, insertInParts, saveReport } from './jobs.ts';
 
 /** As far back as the metrics compare one with the one before. */
@@ -21,8 +21,8 @@ const ROOM_WORTH_FREEING = 100_000;
 export const hasMetrics = async (): Promise<boolean> =>
   (await findLastCollection(SCREENING_REPORT)) !== undefined;
 
-export const refreshMetrics = async (): Promise<void> => {
-  const { date, rows } = await calculateAllMetrics();
+export const refreshMetrics = async (days: number): Promise<void> => {
+  const { date, rows } = await calculateAllMetrics(days);
   await saveReport(
     { date, report: SCREENING_REPORT, rowCount: rows.length },
     async (transaction) => {
@@ -33,13 +33,13 @@ export const refreshMetrics = async (): Promise<void> => {
 };
 
 /** Lets go of the days, weeks and months older than the metrics are made of. */
-export const trimReports = async (): Promise<void> => {
-  const days = [
-    { count: SCREENING_DAYS.price, kind: 'price', table: dailyPrice },
-    { count: SCREENING_DAYS.institution, kind: 'institution', table: institutionFlow },
-    { count: SCREENING_DAYS.margin, kind: 'margin', table: marginBalance },
+export const trimReports = async (days: number): Promise<void> => {
+  const kept = [
+    { count: days, kind: 'price', table: dailyPrice },
+    { count: CHIP_DAYS.institution, kind: 'institution', table: institutionFlow },
+    { count: CHIP_DAYS.margin, kind: 'margin', table: marginBalance },
   ];
-  for (const { count, kind, table } of days) {
+  for (const { count, kind, table } of kept) {
     const [{ gone }] = await queryRows<{ gone: number }>(sql`
       with first as (
         select min(date) as date from (

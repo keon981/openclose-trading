@@ -20,8 +20,8 @@ type SourceName = 'binance' | 'broker' | 'database' | 'taiwan' | 'yahoo';
 interface SourceState {
   failures: number;
   nextPollAt: number;
-  /** Polls in a row that brought nothing new. */
-  quietPolls: number;
+  /** Since when the polls bring nothing new. */
+  quietSince?: number;
 }
 
 interface GatewayState {
@@ -57,10 +57,11 @@ const POLL_EVERY: Record<SourceName, number> = {
   yahoo: 15 * SECOND,
 };
 /**
- * After this many quiet polls the market is taken to be on holiday and asked less often. At 15
- * seconds each they outlast the 20 minutes the first prices of a day can be late.
+ * After as long as this many polls of a source take, without anything new, the market is taken to be
+ * on holiday and asked less often. For Yahoo that outlasts the 20 minutes its first prices of a day
+ * can be late.
  */
-const QUIET_POLLS = 100;
+const QUIET_ROUNDS = 100;
 const QUIET_POLL_EVERY = 5 * MINUTE;
 const QUIET_BROKER_POLL_EVERY = 30 * SECOND;
 /** Failures in a row after which live prices are given up. */
@@ -83,7 +84,7 @@ const QUOTE_FIELDS = [
 
 const NO_KEY = '即時報價需要富果或富邦的金鑰。填進專案的 .env 後重新啟動就能使用。';
 
-const createSource = (): SourceState => ({ failures: 0, nextPollAt: 0, quietPolls: 0 });
+const createSource = (): SourceState => ({ failures: 0, nextPollAt: 0 });
 
 /** Kept between polls for its Yahoo session; one that failed is replaced. */
 let yahoo: YahooClient | undefined;
@@ -156,7 +157,7 @@ const pollSource = async (
       (name === 'database' || (name !== 'taiwan' && expectsPrices(item, now)) || !settled[item.id]),
   );
   if (wanted.length === 0) {
-    source.quietPolls = 0;
+    source.quietSince = undefined;
     return now + POLL_EVERY[name];
   }
 
@@ -180,8 +181,11 @@ const pollSource = async (
       settled[item.id] = name === 'taiwan' || name === 'broker' || !expectsPrices(item, now);
     }
     source.failures = 0;
-    source.quietPolls = moved.length > 0 ? 0 : source.quietPolls + 1;
-    if (source.quietPolls >= QUIET_POLLS) {
+    source.quietSince = moved.length > 0 ? undefined : (source.quietSince ?? now);
+    if (
+      source.quietSince !== undefined &&
+      now - source.quietSince >= QUIET_ROUNDS * POLL_EVERY[name]
+    ) {
       return now + (name === 'broker' ? QUIET_BROKER_POLL_EVERY : QUIET_POLL_EVERY);
     }
     return now + wait;
@@ -191,6 +195,7 @@ const pollSource = async (
       yahoo = undefined;
     }
     source.failures += 1;
+    source.quietSince = undefined;
     const isRefused = error instanceof SourceRefusal;
     if (name === 'broker' && (isRefused || source.failures >= BROKER_FAILURES)) {
       state.liveUntil = 0;
@@ -292,7 +297,7 @@ export const QuoteGateway = defineDurableState({
       for (const source of Object.values(state.sources)) {
         if (source.failures === 0) {
           source.nextPollAt = now;
-          source.quietPolls = 0;
+          source.quietSince = undefined;
         }
       }
       await context.setAlarm(await pollDueSources(state));

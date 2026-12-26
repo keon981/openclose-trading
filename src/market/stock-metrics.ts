@@ -1,7 +1,14 @@
 import { ta } from '@tradecanvas/chart';
+import { startOfPeriod } from './bars.ts';
 import { countStreak } from './chips.ts';
 import { calculateKd } from './kd.ts';
 import type { StockMetrics } from './screening.ts';
+
+interface Holding {
+  /** The last trading day of the week. */
+  date: string;
+  percent: number | null;
+}
 
 /** What the metrics of a stock are worked out from. Every list runs from the oldest on. */
 export interface StockHistory {
@@ -9,8 +16,8 @@ export interface StockHistory {
   /** Net shares bought on each trading day. */
   flows: Record<'dealer' | 'foreign' | 'trust', number[]>;
   high: number[];
-  /** Percent held by the holders of over 1,000 lots, week by week. */
-  holdings: number[];
+  /** Percent held by the holders of over 1,000 lots, week by week; null where the list lacks it. */
+  holdings: Holding[];
   low: number[];
   /** Balances in lots, day by day; none for a stock that is not traded on margin. */
   margins: { margin: number; short: number }[];
@@ -29,6 +36,7 @@ const KD_PERIODS = { dSmoothing: 3, kSmoothing: 3, period: 9 };
 const YEAR = 240;
 const VOLUME_DAYS = 10;
 const LOT = 1000;
+const WEEK = 7 * 24 * 60 * 60_000;
 const HUNDRED_MILLION = 100_000_000;
 
 const round = (value: number | null | undefined): number | null =>
@@ -61,6 +69,7 @@ const calculatePrices = ({ close, high, low, turnover, volume }: StockHistory) =
   const getChange = (days: number): number | null =>
     getPercentChange(price, close.at(-1 - days) ?? null);
   const recent = volume.slice(-1 - VOLUME_DAYS, -1);
+  const hasYear = close.length >= YEAR;
   const [atr] = ta.atr({ close, high, low }, 14).slice(-1);
   return {
     atr: price && atr ? round((atr / price) * 100) : null,
@@ -72,8 +81,8 @@ const calculatePrices = ({ close, high, low, turnover, volume }: StockHistory) =
     close: round(price),
     newHigh: countRecord(close, (other, last) => other >= last),
     newLow: countRecord(close, (other, last) => other <= last),
-    toHigh: getPercentChange(price, Math.max(...high.slice(-YEAR))),
-    toLow: getPercentChange(price, Math.min(...low.slice(-YEAR))),
+    toHigh: hasYear ? getPercentChange(price, Math.max(...high.slice(-YEAR))) : null,
+    toLow: hasYear ? getPercentChange(price, Math.min(...low.slice(-YEAR))) : null,
     turnover: round(turnover / HUNDRED_MILLION),
     volume: Math.round((volume.at(-1) ?? 0) / LOT),
     volumeRatio:
@@ -120,16 +129,23 @@ const calculateTechnicals = ({ close, high, low }: StockHistory) => {
   };
 };
 
+/** What the last week changed; null unless the list before is of the week right before. */
+const getWeekChange = (holdings: Holding[]): number | null => {
+  const [before, last] = holdings.slice(-2);
+  if (typeof before?.percent !== 'number' || typeof last?.percent !== 'number') {
+    return null;
+  }
+  const [from, to] = [before, last].map(({ date }) => startOfPeriod(Date.parse(date), 'week'));
+  return to - from === WEEK ? round(last.percent - before.percent) : null;
+};
+
 const calculateChips = ({ flows, holdings, margins }: StockHistory) => {
   const getNet = (investor: keyof StockHistory['flows'], days: number): number | null =>
     flows[investor].length > 0 ? Math.round(sum(flows[investor].slice(-days)) / LOT) : null;
   const balance = margins.at(-1);
-  const holding = holdings.at(-1);
-  const before = holdings.at(-2);
   return {
-    bigHolders: round(holding),
-    bigHoldersChange:
-      holding === undefined || before === undefined ? null : round(holding - before),
+    bigHolders: round(holdings.at(-1)?.percent),
+    bigHoldersChange: getWeekChange(holdings),
     dealer: getNet('dealer', 1),
     dealer5: getNet('dealer', 5),
     foreign: getNet('foreign', 1),

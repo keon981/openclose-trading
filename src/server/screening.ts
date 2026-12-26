@@ -34,12 +34,10 @@ export interface ScreenTable {
 
 export const SCREENING_REPORT = 'screening';
 
-/** How many trading days of each report the metrics are made of. */
-export const SCREENING_DAYS = { institution: 60, margin: 6, price: 250 };
+/** How many trading days of each report on chips the metrics are made of. */
+export const CHIP_DAYS = { institution: 60, margin: 6 };
 
 const STOCKS_AT_ONCE = 300;
-/** Holds the trading days above, in days of the calendar. */
-const HISTORY_DAYS = 400;
 /** The size of holding over 1,000 lots. */
 const LARGEST_LEVEL = 15;
 
@@ -59,7 +57,12 @@ const readReportedDays = async (kind: string, count: number): Promise<string[]> 
 
 const readHistories = (
   symbols: string[],
-  { flowDays, marginDays, newest }: { flowDays: string[]; marginDays: string[]; newest: string },
+  {
+    flowDays,
+    marginDays,
+    newest,
+    oldest,
+  }: { flowDays: string[]; marginDays: string[]; newest: string; oldest: string },
 ): Promise<HistoryRow[]> =>
   queryRows<HistoryRow>(sql`
     select price.*, flow.*, balance.margins, holding.holdings, revenue.*,
@@ -75,7 +78,7 @@ const readHistories = (
         (array_agg(bar.turnover order by bar.date desc))[1] as turnover
       from ${dailyPrice} as bar
       where ${inArray(sql`bar.symbol`, symbols)}
-        and bar.date between ${newest}::date - ${HISTORY_DAYS}::int and ${newest}
+        and bar.date between ${oldest} and ${newest}
       group by bar.symbol
       having max(bar.date) = ${newest}
     ) as price
@@ -96,8 +99,12 @@ const readHistories = (
         and date in (select json_array_elements_text(${JSON.stringify(marginDays)}::json)::date)
     ) as balance
     cross join lateral (
-      select coalesce(json_agg(percents[${sql.raw(String(LARGEST_LEVEL))}] order by date), '[]')
-        as holdings
+      select coalesce(
+        json_agg(
+          json_build_object('date', date, 'percent', percents[${sql.raw(String(LARGEST_LEVEL))}])
+          order by date
+        ), '[]'
+      ) as holdings
       from ${holderDistribution}
       where symbol = price.symbol
     ) as holding
@@ -113,14 +120,21 @@ const readHistories = (
     left join ${valuation} as ratio on ratio.symbol = price.symbol
   `);
 
-/** Works out the metrics of every Taiwan stock that traded on the newest day. */
-export const calculateAllMetrics = async (): Promise<{ date: string; rows: StockMetricsRow[] }> => {
-  const [[newest], flowDays, marginDays] = await Promise.all<string[]>([
-    readReportedDays('price', 1),
-    readReportedDays('institution', SCREENING_DAYS.institution),
-    readReportedDays('margin', SCREENING_DAYS.margin),
+/**
+ * Works out the metrics of every Taiwan stock that traded on the newest day, out of the prices of
+ * as many trading days as `days`.
+ */
+export const calculateAllMetrics = async (
+  days: number,
+): Promise<{ date: string; rows: StockMetricsRow[] }> => {
+  const [priceDays, flowDays, marginDays] = await Promise.all<string[]>([
+    readReportedDays('price', days),
+    readReportedDays('institution', CHIP_DAYS.institution),
+    readReportedDays('margin', CHIP_DAYS.margin),
   ]);
-  if (!newest) {
+  const newest = priceDays.at(0);
+  const oldest = priceDays.at(-1);
+  if (!newest || !oldest) {
     throw new Error('No day has the prices of both exchanges yet');
   }
   const traded = await queryRows<{ symbol: string }>(
@@ -129,7 +143,7 @@ export const calculateAllMetrics = async (): Promise<{ date: string; rows: Stock
   const rows: StockMetricsRow[] = [];
   for (let start = 0; start < traded.length; start += STOCKS_AT_ONCE) {
     const symbols = traded.slice(start, start + STOCKS_AT_ONCE).map(({ symbol }) => symbol);
-    const histories = await readHistories(symbols, { flowDays, marginDays, newest });
+    const histories = await readHistories(symbols, { flowDays, marginDays, newest, oldest });
     for (const { symbol, ...history } of histories) {
       const { dealer, foreign, trust } = history;
       const { dividendYield, pbRatio, peRatio } = history;

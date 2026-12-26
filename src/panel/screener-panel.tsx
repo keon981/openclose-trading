@@ -1,7 +1,10 @@
 import { PlusIcon } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type SubmitEvent } from 'react';
 import { fetch } from 'void/client';
 import { Button } from '#components/ui/button';
+import { Field, FieldDescription, FieldLabel } from '#components/ui/field';
+import { Input } from '#components/ui/input';
+import { Popover, PopoverContent, PopoverTrigger } from '#components/ui/popover';
 import {
   Select,
   SelectContent,
@@ -26,7 +29,7 @@ import {
   type ScreenRow,
 } from '../market/screening.ts';
 import { unwrap } from '../rpc/envelope.ts';
-import type { ScreeningStatus } from '../rpc/screening-status.ts';
+import { PRICE_DAYS, type ScreeningStatus } from '../rpc/screening-status.ts';
 import type { ScreenTable } from '../server/screening.ts';
 import { formatNumber } from './figures.ts';
 import type { TabProps } from './market-panel.tsx';
@@ -162,8 +165,54 @@ function MetricSelect({
 const describeProgress = ({ done, total }: ScreeningStatus): string =>
   `已抓 ${formatNumber(done)} / ${formatNumber(total)} 份`;
 
+/** Asks how many trading days of prices to keep. */
+function DaysForm({
+  action,
+  days,
+  onSubmit,
+}: {
+  action: string;
+  days: number;
+  onSubmit: (days: number) => void;
+}) {
+  const submit = (event: SubmitEvent<HTMLFormElement>): void => {
+    event.preventDefault();
+    onSubmit(Number(new FormData(event.currentTarget).get('days')));
+  };
+  return (
+    <form className="flex flex-col gap-3" onSubmit={submit}>
+      <Field>
+        <FieldLabel htmlFor="screening-days">日 K 保留的交易日數</FieldLabel>
+        <Input
+          defaultValue={days}
+          id="screening-days"
+          max={PRICE_DAYS.most}
+          min={PRICE_DAYS.least}
+          name="days"
+          required
+          type="number"
+        />
+        <FieldDescription>
+          {PRICE_DAYS.least} 到 {formatNumber(PRICE_DAYS.most)}，預設 {PRICE_DAYS.usual}
+          。少於 241 天時，240 日的指標會空缺，少於 240 天時距一年高低點也會空缺。超過天數的日 K
+          會刪掉，之後調大要重抓。
+        </FieldDescription>
+      </Field>
+      <Button className="self-start" size="sm" type="submit">
+        {action}
+      </Button>
+    </form>
+  );
+}
+
 /** What the screener says before it was ever filled, which takes the user's word. */
-function FirstRun({ onStart, status }: { onStart: () => void; status?: ScreeningStatus }) {
+function FirstRun({
+  onStart,
+  status,
+}: {
+  onStart: (days: number) => void;
+  status?: ScreeningStatus;
+}) {
   if (status?.isRunning) {
     return (
       <PanelMessage title={`正在抓全市場資料，${describeProgress(status)}`}>
@@ -172,8 +221,19 @@ function FirstRun({ onStart, status }: { onStart: () => void; status?: Screening
     );
   }
   return (
-    <PanelMessage action={<Button onClick={onStart}>開始抓取</Button>} title="選股要先抓全市場資料">
-      抓近 250 個交易日的日 K，約 500 次請求、25 分鐘。之後打開只補新的交易日。
+    <PanelMessage
+      action={
+        <DaysForm
+          action="開始抓取"
+          days={status?.days ?? PRICE_DAYS.usual}
+          key={status?.days}
+          onSubmit={onStart}
+        />
+      }
+      title="選股要先抓全市場資料"
+    >
+      抓 {PRICE_DAYS.usual} 個交易日的日 K 約 500 次請求、25
+      分鐘，天數越多越久。之後打開只補新的交易日。
       {status?.failure ? ` 上次：${status.failure}。` : null}
     </PanelMessage>
   );
@@ -185,6 +245,7 @@ export function ScreenerPanel({ listed, onSymbolOpen, onWatchlistAdd, symbol }: 
   const { data, error, isLoading } = useRequest(`stock-metrics|${version}`, fetchScreenTable);
   const { start, status } = useScreening(() => setVersion((current) => current + 1));
   const [state, setState] = useState(readState);
+  const [isDaysOpen, setIsDaysOpen] = useState(false);
   const [openMetric, setOpenMetric] = useState<MetricId | null>(null);
   const { conditions, order, view } = state;
   const { industry, ranges } = conditions;
@@ -210,7 +271,7 @@ export function ScreenerPanel({ listed, onSymbolOpen, onWatchlistAdd, symbol }: 
     return <PanelMessage title="選股資料讀取失敗">重新整理頁面再試一次。</PanelMessage>;
   }
   if (!data?.date) {
-    return <FirstRun onStart={() => void start('button')} status={status} />;
+    return <FirstRun onStart={(days) => void start('button', days)} status={status} />;
   }
 
   return (
@@ -268,17 +329,40 @@ export function ScreenerPanel({ listed, onSymbolOpen, onWatchlistAdd, symbol }: 
         <div className="flex items-center gap-2 text-xs text-muted-foreground">
           <span>
             {formatNumber(picked.length)} 檔符合，共 {formatNumber(data.rows.length)} 檔。
-            {data.date.replaceAll('-', '/')}{' '}
-            收盤，用未還原價計算：近期除權息、分割或減資的股票，漲跌與技術指標會有偏差
+            {data.date.replaceAll('-', '/')} 收盤
           </span>
           {status?.isRunning ? (
             <span>更新中，{describeProgress(status)}</span>
           ) : (
-            <RefetchButton refetch={() => start('refetch')} />
+            <>
+              {status ? (
+                <Popover onOpenChange={setIsDaysOpen} open={isDaysOpen}>
+                  <PopoverTrigger render={<Button size="xs" variant="outline" />}>
+                    近 {formatNumber(status.days)} 日
+                  </PopoverTrigger>
+                  <PopoverContent align="end" className="w-64">
+                    <DaysForm
+                      action="套用並補抓"
+                      days={status.days}
+                      onSubmit={(days) => {
+                        setIsDaysOpen(false);
+                        void start('button', days);
+                      }}
+                    />
+                  </PopoverContent>
+                </Popover>
+              ) : null}
+              <RefetchButton refetch={() => start('refetch')} />
+            </>
           )}
           {status?.failure ? <span className="text-destructive">{status.failure}</span> : null}
         </div>
       </div>
+      <p className="text-xs text-muted-foreground">
+        用未還原價計算：{status ? `近 ${formatNumber(status.days)} 個交易日` : '計算窗口'}
+        內曾除權息、減資或分割的股票，60／240 日漲跌幅、60／240
+        日線乖離、均線排列與距一年高低點皆會失真。
+      </p>
       <StockTable
         listed={listed}
         metrics={getColumns(view, ranges)}
