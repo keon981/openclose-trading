@@ -1,6 +1,6 @@
 # 產品原則
 
-更新日期：2026-12-26。只寫使用者確認過的決定；實作步驟在 [plan.md](plan.md)。
+更新日期：2026-12-26。只寫使用者確認過的決定；階段 1～4 紀錄見 [plan.md](plan.md)，Stage 5 修補計畫與任務清單見 [stage-5-logic-remediation.md](plans/stage-5-logic-remediation.md) 與 [stage-5-tasks.md](plans/stage-5-tasks.md)。
 
 ## 資料來源
 
