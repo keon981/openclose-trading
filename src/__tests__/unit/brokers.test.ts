@@ -1,7 +1,14 @@
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
-import { askBroker, readCandles, readQuote, type Broker } from '../../market/brokers.ts';
+import {
+  askBroker,
+  getLiveBroker,
+  readCandles,
+  readQuote,
+  type Broker,
+} from '../../market/brokers.ts';
 
-vi.mock('void/env', () => ({ env: {} }));
+const ENV = vi.hoisted((): Record<string, string> => ({}));
+vi.mock('void/env', () => ({ env: ENV }));
 
 const STOCK = { id: '2330', type: 'stock' } as const;
 const BROKER: Broker = { baseUrl: 'http://broker', headers: {}, id: 'fugle', name: '富果' };
@@ -56,6 +63,24 @@ describe('askBroker', () => {
   it('should take not finding anything for no answer', async () => {
     vi.stubGlobal('fetch', async () => new Response('{}', { status: 404 }));
     expect(await askBroker(BROKER, '/x')).toBeNull();
+  });
+});
+
+describe('getLiveBroker', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    for (const key of Object.keys(ENV)) {
+      delete ENV[key];
+    }
+  });
+
+  it('should show the bridge to Fubon the token of this run', () => {
+    Object.assign(ENV, { FUBON_API_KEY: 'key', FUBON_CERT_PATH: 'cert', FUBON_ID: 'id' });
+    vi.stubGlobal('__FUBON_BRIDGE_TOKEN__', 'token');
+    expect(getLiveBroker()).toMatchObject({
+      headers: { 'x-fubon-bridge-token': 'token' },
+      id: 'fubon',
+    });
   });
 });
 

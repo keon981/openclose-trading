@@ -1,6 +1,6 @@
 import { env } from 'void/env';
 import { z } from 'zod';
-import { FUBON_BRIDGE_PORT } from '../../fubon/address.ts';
+import { FUBON_BRIDGE_PORT, FUBON_TOKEN_HEADER } from '../../fubon/address.ts';
 import { alignToSession, isIntraday, mergeBars, startOfPeriod } from './bars.ts';
 import { SourceRefusal } from './source-refusal.ts';
 import type { Bar, Instrument, QuoteSnapshot, Timeframe } from './types.ts';
@@ -26,6 +26,9 @@ interface CandleQuery {
 }
 
 type Budget = 'candles' | 'history';
+
+/** Put here by `fubon/vite-plugin.ts`, new each time the dev server starts. */
+declare const __FUBON_BRIDGE_TOKEN__: string;
 
 const MINUTE = 60_000;
 const REQUEST_TIMEOUT = 15_000;
@@ -93,7 +96,10 @@ const getFubon = (): Broker | undefined =>
   env.FUBON_ID && env.FUBON_API_KEY && env.FUBON_CERT_PATH
     ? {
         baseUrl: `http://127.0.0.1:${FUBON_BRIDGE_PORT}`,
-        headers: {},
+        headers: {
+          [FUBON_TOKEN_HEADER]:
+            typeof __FUBON_BRIDGE_TOKEN__ === 'undefined' ? '' : __FUBON_BRIDGE_TOKEN__,
+        },
         id: 'fubon',
         name: '富邦',
       }
