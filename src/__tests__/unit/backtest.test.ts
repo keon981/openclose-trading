@@ -422,6 +422,32 @@ describe('margin', () => {
     const { marginCalls } = runBacktest(createBars(flat(1)), follow({}), RULES);
     expect(marginCalls).toBe(0);
   });
+
+  it('should count the entries that come to nothing for want of a lot or of margin', () => {
+    const bars = createBars(flat(100), flat(100), flat(100), flat(100));
+    const count = (rules: Partial<AccountRules>, enter = { 0: LONG, 1: LONG }) =>
+      runBacktest(bars, follow(enter), { ...RULES, ...rules }).skippedEntries;
+    // 50 shares at 100: less than a lot of 1,000, each time it asks.
+    expect(count({ lotSize: 1_000, size: cash(5_000) })).toBe(2);
+    expect(count({ margin: FIXED, size: units(11) })).toBe(2);
+    // One on the side that is held already is no entry.
+    expect(count({ lotSize: 1, margin: FIXED, size: units(10) })).toBe(0);
+    // Neither is one for nothing, or by an account with nothing in it.
+    expect(count({ lotSize: 1, size: units(0) })).toBe(0);
+    expect(count({ capital: 0, lotSize: 1, size: units(1) })).toBe(0);
+    expect(count({ size: cash(0.5) })).toBe(0);
+  });
+
+  it('should count one that only closed the trade it was to turn round', () => {
+    const { orders, skippedEntries, trades } = runBacktest(
+      createBars(flat(1_000), flat(1_000), flat(300)),
+      follow({ 0: LONG, 1: SHORT }),
+      { ...RULES, margin: FIXED, size: units(10) },
+    );
+    expect(skippedEntries).toBe(1);
+    expect(trades).toHaveLength(1);
+    expect(orders[1]).toMatchObject({ isBuy: false, isEntry: false, quantity: 10 });
+  });
 });
 
 describe('summarizeTrades', () => {

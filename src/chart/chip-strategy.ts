@@ -69,5 +69,6 @@ export const CHIP_STRATEGY = showStatus({
       note: start ? `${investor}買賣超從 ${start} 起` : '還沒有籌碼資料',
     };
   },
+  release: ({ instanceId }) => chipLoader.release(instanceId),
   shortName: '法人連買連賣',
 });

@@ -67,6 +67,8 @@ export interface StrategyDefinition<Own extends Inputs = Inputs> extends Pick<
     config: IndicatorConfig,
     shown?: IndicatorOutput,
   ): StrategyPlan | null;
+  /** For one that keeps something for each instance: lets go of one that is gone. */
+  release?: IndicatorPlugin['release'];
 }
 
 const STRATEGIES = { id: 'strategies', label: '策略' };
@@ -376,8 +378,9 @@ class StrategyIndicator extends IndicatorBase {
     };
   }
 
-  release({ instanceId }: IndicatorConfig): void {
-    this.store.remove(instanceId);
+  release(config: IndicatorConfig): void {
+    this.definition.release?.(config);
+    this.store.remove(config.instanceId);
   }
 
   /** Whether its indicator writes at a bar, on the side where buys or sales are drawn. */

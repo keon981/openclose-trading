@@ -104,6 +104,11 @@ export interface Backtest {
   /** Of the most the account had been worth by then. */
   maxDrawdownPercent: number;
   orders: Order[];
+  /**
+   * How many entries came to nothing: less than a lot, or no margin for them. `runBacktest` always
+   * counts them.
+   */
+  skippedEntries?: number;
   /** One after another. Only the last may still be open. */
   trades: Trade[];
 }
@@ -153,6 +158,7 @@ class Broker {
   maxDrawdown = 0;
   maxDrawdownPercent = 0;
   open: Trade | null = null;
+  skippedEntries = 0;
   private readonly rules: AccountRules;
   /** The account with the closed trades in it. */
   private account: number;
@@ -216,6 +222,8 @@ class Broker {
       }
       if (isEntry) {
         this.enter(opening, entered, enter.side);
+      } else if (this.account > 0 && opening.price > 0) {
+        this.skippedEntries += 1;
       }
     }
   }
@@ -418,6 +426,15 @@ export const runBacktest = (
   if (broker.open && last) {
     broker.setProfit(broker.open, last.close);
   }
-  const { equity, marginCalls, maxDrawdown, maxDrawdownPercent, orders, trades } = broker;
-  return { equity, marginCalls, maxDrawdown, maxDrawdownPercent, orders, trades };
+  const { equity, marginCalls, maxDrawdown, maxDrawdownPercent, orders, skippedEntries, trades } =
+    broker;
+  return {
+    equity,
+    marginCalls,
+    maxDrawdown,
+    maxDrawdownPercent,
+    orders,
+    skippedEntries,
+    trades,
+  };
 };

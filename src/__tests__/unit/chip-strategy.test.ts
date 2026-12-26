@@ -1,6 +1,7 @@
 import type { IndicatorConfig } from '@tradecanvas/chart';
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
 import { BacktestStore, type StrategyResult } from '../../chart/backtest-store.ts';
+import { chipLoader } from '../../chart/chip-indicators.ts';
 import { CHIP_STRATEGY } from '../../chart/chip-strategy.ts';
 import { createStrategy } from '../../chart/strategy-indicator.ts';
 import type { ChipDay } from '../../market/chips.ts';
@@ -147,6 +148,25 @@ describe('the strategy of the institutions', () => {
       [6, '做多'],
       [13, '做空'],
     ]);
+  });
+
+  it('should let go of its days and its results when it is taken off the chart', async () => {
+    const config = makeConfig('K');
+    const store = new BacktestStore();
+    const strategy = createStrategy(CHIP_STRATEGY, store, CLOSED_CHART);
+    const recompute = vi.fn<(asked: IndicatorConfig) => void>();
+    const disconnect = strategy.connect?.({ recompute });
+    fetch.mockResolvedValue({ data: { isLimited: false, rows: makeDays(nets) }, ok: true });
+    strategy.calculate(makeDailyBars(makeDays(nets)), config);
+    await vi.waitFor(() => expect(recompute).toHaveBeenCalledTimes(1));
+    strategy.calculate(makeDailyBars(makeDays(nets)), config);
+    expect(store.getSnapshot().size).toBe(1);
+
+    strategy.release?.(config);
+    chipLoader.reload('K');
+    expect(store.getSnapshot().size).toBe(0);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    disconnect?.();
   });
 
   it('should trade nothing where there are no figures', async () => {
