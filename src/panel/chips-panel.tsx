@@ -180,7 +180,7 @@ export function ChipsPanel({ onIndicatorAdd, symbol, theme }: TabProps) {
   if (!days?.length) {
     return (
       <PanelMessage title={`${symbol} 沒有籌碼資料`}>
-        法人買賣超與融資融券只有台股的個股與 ETF 才有。
+        法人買賣超與融資融券只有台股上市櫃有價證券才有。
       </PanelMessage>
     );
   }

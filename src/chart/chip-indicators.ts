@@ -32,7 +32,7 @@ export const refetchChips = async (symbol: string): Promise<void> => {
 
 export const findChipSource = ({ symbol }: IndicatorConfig): DaysSource => {
   const hasChips = symbol?.currency === 'TWD' && isTaiwanSecurityType(symbol.type);
-  return hasChips ? { key: symbol.symbol } : { note: '只有台股的個股與 ETF 有籌碼資料' };
+  return hasChips ? { key: symbol.symbol } : { note: '只有台股上市櫃有價證券有籌碼資料' };
 };
 
 /** Of the Taiwan stock on the chart. */

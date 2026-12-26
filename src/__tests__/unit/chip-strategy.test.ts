@@ -158,10 +158,10 @@ describe('the strategy of the institutions', () => {
       makeDailyBars(makeDays(nets)),
       { ...makeConfig('F'), symbol: { currency: 'USD', symbol: 'AAPL', type: 'stock' } },
     );
-    expect(drawings?.[0]).toMatchObject({ cells: [{ text: '只有台股的個股與 ETF 有籌碼資料' }] });
+    expect(drawings?.[0]).toMatchObject({ cells: [{ text: '只有台股上市櫃有價證券有籌碼資料' }] });
     expect(store.getSnapshot().get('one')).toMatchObject({
       backtest: { orders: [] },
-      note: '只有台股的個股與 ETF 有籌碼資料',
+      note: '只有台股上市櫃有價證券有籌碼資料',
     });
     expect(fetch).toHaveBeenCalledTimes(1);
   });

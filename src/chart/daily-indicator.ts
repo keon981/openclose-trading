@@ -74,6 +74,10 @@ export abstract class DailyIndicator<Day extends { date: string }> extends Indic
     return { drawings: [writeNote(this.describe(config), 'top-center')], series, values };
   }
 
+  release({ instanceId }: IndicatorConfig): void {
+    this.loader.release(instanceId);
+  }
+
   /** Which figures it shows: the chart's legend only names the kind of indicator. */
   protected abstract describe(config: IndicatorConfig): string;
 

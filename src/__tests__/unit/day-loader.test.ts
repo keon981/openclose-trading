@@ -2,7 +2,8 @@ import type { IndicatorConfig, IndicatorPluginHost } from '@tradecanvas/chart';
 import { afterEach, beforeEach, expect, it, vi } from 'vite-plus/test';
 import { DayLoader } from '../../chart/day-loader.ts';
 
-const CONFIG = { instanceId: 'a' } as IndicatorConfig;
+const makeConfig = (instanceId: string) => ({ instanceId }) as IndicatorConfig;
+const CONFIG = makeConfig('a');
 const MINUTE = 60_000;
 
 const fetchDays = vi.fn<(key: string) => Promise<string[]>>();
@@ -63,4 +64,63 @@ it('should not ask again for ten minutes after an answer', async () => {
   await vi.advanceTimersByTimeAsync(1);
   read();
   expect(fetchDays).toHaveBeenCalledTimes(2);
+});
+
+it('should load once more when it is told to in the middle of a load', async () => {
+  const answers: ((days: string[]) => void)[] = [];
+  fetchDays.mockImplementation(() => new Promise((resolve) => answers.push(resolve)));
+  const { loader, read, seen } = createLoader();
+  read();
+  loader.reload('2330');
+  loader.reload('2330');
+  expect(fetchDays).toHaveBeenCalledTimes(1);
+
+  answers[0](['old']);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(fetchDays).toHaveBeenCalledTimes(2);
+  answers[1](['new']);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(seen).toEqual([undefined, ['old'], ['new']]);
+  expect(fetchDays).toHaveBeenCalledTimes(2);
+});
+
+it('should load once more after a load that failed as well', async () => {
+  fetchDays.mockRejectedValueOnce(new Error('down')).mockResolvedValue(['new']);
+  const { loader, read, seen } = createLoader();
+  read();
+  loader.reload('2330');
+  await vi.advanceTimersByTimeAsync(0);
+  expect(seen).toEqual([undefined, [], ['new']]);
+});
+
+it('should calculate again only what still shows the key it reloads', async () => {
+  fetchDays.mockResolvedValue(['day']);
+  const loader = new DayLoader(fetchDays);
+  const recompute = vi.fn<(config: IndicatorConfig) => void>();
+  loader.connect({ recompute });
+  const [stays, moves, goes] = ['stays', 'moves', 'goes'].map(makeConfig);
+  for (const config of [stays, moves, goes]) {
+    loader.read('2330', config);
+  }
+  loader.read('2317', moves);
+  loader.release('goes');
+  await vi.advanceTimersByTimeAsync(0);
+  recompute.mockClear();
+
+  loader.reload('2330');
+  await vi.advanceTimersByTimeAsync(0);
+  expect(recompute.mock.calls).toEqual([[stays]]);
+});
+
+it('should not keep old days for the next reader when nothing shows them', async () => {
+  fetchDays.mockResolvedValueOnce(['old']).mockResolvedValue(['new']);
+  const { loader, read, seen } = createLoader();
+  read();
+  await vi.advanceTimersByTimeAsync(0);
+  loader.release('a');
+  loader.reload('2330');
+  expect(fetchDays).toHaveBeenCalledTimes(1);
+  read();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(seen).toEqual([undefined, ['old'], undefined, ['new']]);
 });

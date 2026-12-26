@@ -16,8 +16,10 @@ export class DayLoader<Day> {
   private readonly hosts = new Set<IndicatorPluginHost>();
   private readonly loaded = new Map<string, LoadedDays<Day>>();
   private readonly loading = new Map<string, Set<IndicatorConfig>>();
-  /** Who read each key last, by instance. */
-  private readonly readers = new Map<string, Map<string, IndicatorConfig>>();
+  /** What each instance read last. */
+  private readonly readers = new Map<string, { config: IndicatorConfig; key: string }>();
+  /** To load once more after the load under way, which may have asked too early. */
+  private readonly reloading = new Set<string>();
 
   constructor(private readonly fetchDays: (key: string) => Promise<Day[]>) {}
 
@@ -28,8 +30,7 @@ export class DayLoader<Day> {
 
   /** The days known by a key; undefined until the first ones are in. */
   read(key: string, config: IndicatorConfig): Day[] | undefined {
-    const readers = this.readers.get(key) ?? new Map<string, IndicatorConfig>();
-    this.readers.set(key, readers.set(config.instanceId, config));
+    this.readers.set(config.instanceId, { config, key });
     const known = this.loaded.get(key);
     if (known && Date.now() < known.staleAt) {
       return known.days;
@@ -44,13 +45,24 @@ export class DayLoader<Day> {
     return known?.days;
   }
 
-  /** Loads a key again that was read before, for whatever shows it. */
+  /** Loads a key again for whatever shows it, or forgets it so that the next to read it does. */
   reload(key: string): void {
-    const readers = this.readers.get(key);
-    if (readers && !this.loading.has(key)) {
-      this.loading.set(key, new Set(readers.values()));
-      void this.load(key);
+    if (this.loading.has(key)) {
+      this.reloading.add(key);
+      return;
     }
+    const readers = [...this.readers.values()].filter((reader) => reader.key === key);
+    if (readers.length === 0) {
+      this.loaded.delete(key);
+      return;
+    }
+    this.loading.set(key, new Set(readers.map(({ config }) => config)));
+    void this.load(key);
+  }
+
+  /** Lets go of an instance that is gone. */
+  release(instanceId: string): void {
+    this.readers.delete(instanceId);
   }
 
   private async load(key: string): Promise<void> {
@@ -68,6 +80,9 @@ export class DayLoader<Day> {
       for (const host of this.hosts) {
         host.recompute(config);
       }
+    }
+    if (this.reloading.delete(key)) {
+      this.reload(key);
     }
   }
 }

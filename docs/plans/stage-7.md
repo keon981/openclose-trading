@@ -26,7 +26,7 @@
 
 | 切片 | 名稱 | `code` | 邏輯 `review` | 測試／瀏覽器 `review` | 狀態 |
 |---|---|---|---|---|---|
-| 7.1 | 工具鏈忽略 `.agents/`、籌碼文案對齊 D9 與 `DayLoader` 競態清理 | claude | gemini | grok | 待開工 |
+| 7.1 | 工具鏈忽略 `.agents/`、籌碼文案對齊 D9 與 `DayLoader` 競態清理 | claude | gemini | grok | 已完成 |
 | 7.2 | 回測 UX 收尾：初始資金字串排查與略過進場次數提示 | claude | gemini | grok | 待指派 |
 | 7.3 | 切換商品殘留上一檔報價排查與緩解 | claude | gemini | grok | 待指派 |
 
@@ -38,9 +38,9 @@
 
 對應測試：`src/__tests__/unit/day-loader.test.ts`、`src/__tests__/unit/chips.test.ts` 等受影響測試。
 
-- [ ] **7.1.1** `vite.config.ts`：`fmt.ignorePatterns` 與 `lint.ignorePatterns` 皆補 `.agents/**`（修復 `develop` 跑 `vp run test:all` 被未追蹤 `.agents/` 檔擋住）。
-- [ ] **7.1.2** `src/chart/chip-indicators.ts`、`src/panel/chips-panel.tsx`（及測試）：不適用提示文案同步涵蓋全部台股上市櫃有價證券（不再只寫「個股與 ETF」）。
-- [ ] **7.1.3** `src/chart/day-loader.ts`：新增待重載旗標（`reload(key)` 若遇 `loading.has(key)` 改標記待重載，當前 `load` 結束後立刻再載一次，不靜默略過）；補上 `release(instanceId)` 清理 `readers` 防止只增不減，並由 `daily-indicator.ts`／相關指標釋放時呼叫。
+- [x] **7.1.1** `vite.config.ts`：`fmt.ignorePatterns` 與 `lint.ignorePatterns` 皆補 `.agents/**`（修復 `develop` 跑 `vp run test:all` 被未追蹤 `.agents/` 檔擋住）。
+- [x] **7.1.2** `src/chart/chip-indicators.ts`、`src/panel/chips-panel.tsx`（及測試）：不適用提示文案同步涵蓋全部台股上市櫃有價證券（不再只寫「個股與 ETF」）。
+- [x] **7.1.3** `src/chart/day-loader.ts`：新增待重載旗標（`reload(key)` 若遇 `loading.has(key)` 改標記待重載，當前 `load` 結束後立刻再載一次，不靜默略過）；補上 `release(instanceId)` 清理 `readers` 防止只增不減，並由 `daily-indicator.ts`／相關指標釋放時呼叫。
 
 ---
 

@@ -34,11 +34,11 @@ export default defineConfig({
     },
   },
   fmt: {
-    ignorePatterns: [...GENERATED_FILES, 'docs/**', 'pnpm-lock.yaml'],
+    ignorePatterns: [...GENERATED_FILES, '.agents/**', 'docs/**', 'pnpm-lock.yaml'],
     singleQuote: true,
   },
   lint: {
-    ignorePatterns: GENERATED_FILES,
+    ignorePatterns: [...GENERATED_FILES, '.agents/**'],
     options: { typeAware: true, typeCheck: true },
     plugins: ['react', 'typescript', 'unicorn', 'oxc'],
   },
