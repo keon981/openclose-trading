@@ -1,9 +1,9 @@
 # 看盤系統實作計畫
 
 - 更新日期：2026-12-27
-- 目前階段：Stage 6
-- 工作目錄：`/Users/keon/Documents/llm/new-app`（開發工作樹：`/Users/keon/Documents/llm/new-app-stage-6`，分支 `feat/stage-6`）
-- 整合分支：`develop`（`b95ffcb`）
+- 目前階段：Stage 7
+- 工作目錄：`/Users/keon/Documents/llm/new-app`（開發工作樹：`/Users/keon/Documents/llm/new-app-stage-7`，分支 `feat/stage-7`）
+- 整合分支：`develop`（`2cfed82`）
 - 版本控制：git，只在本機，沒有遠端
 - 後續開發或修復：以目前 `develop` 為底，另開新分支與 worktree
 
@@ -87,9 +87,19 @@
 - [x] 6.4 D10 期貨近月連續換月價差調整（TradingView B-ADJ）
 - [x] 6.5 D7 進階：整股／整口約束與期貨保證金／維持率追繳引擎
 
+## Stage 7
+
+收尾拋光與穩定性修正（與 `grok` 盤點 `R1–R15` 後直接執行；不重開 Stage XX 暫緩項目）。細節見 [stage-7.md](plans/stage-7.md)。
+
+### Tasks
+
+- [ ] 7.1 工具鏈忽略 `.agents/`、籌碼文案對齊 D9 與 `DayLoader` 競態清理
+- [ ] 7.2 回測 UX 收尾：初始資金字串排查與略過進場次數提示
+- [ ] 7.3 切換商品殘留上一檔報價排查與緩解
+
 ## Stage XX（已分類暫緩項目）
 
-後續尚未排入階段的項目。這些項目不在 Stage 6 實作。
+後續尚未排入階段的項目。這些項目不在 Stage 7 實作。
 
 ### 緊急重要
 
@@ -119,6 +129,7 @@
 - [Stage 4](plans/stage-4.md)
 - [Stage 5](plans/stage-5.md)
 - [Stage 6](plans/stage-6.md)
+- [Stage 7](plans/stage-7.md)
 - [資料源](research/data-sources.md)
 - [圖表介面](research/charts.md)
 - [框架](research/frameworks.md)
