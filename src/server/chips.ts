@@ -1,3 +1,4 @@
+import { TAIEX } from '../market/catalog.ts';
 import { hasChips, hasFlows, type ChipDay } from '../market/chips.ts';
 import { isSeriesCurrent } from '../market/daily-series.ts';
 import { fetchHolderDistributions, type HolderDistribution } from '../market/fundamentals.ts';
@@ -5,7 +6,7 @@ import { fetchChipReports, readChipDays } from '../market/taiwan-chips.ts';
 import type { Instrument } from '../market/types.ts';
 import type { ReportAnswer } from '../rpc/report.ts';
 import { createCache } from './cache.ts';
-import { addDays } from './collection/jobs.ts';
+import { addDays, getTaiwanDate } from './collection/jobs.ts';
 import { loadDailyBars } from './daily-bars.ts';
 import { loadReport, refetchReport, type ReportSource } from './saved-reports.ts';
 
@@ -29,20 +30,57 @@ const findNewestDay = (days: ChipDay[]): number => {
   return newest ? Date.parse(newest.date) : 0;
 };
 
+/** The days the market was open from a date on, whether or not the stock traded. */
+const loadTradingDates = async (instrument: Instrument, from: string): Promise<string[]> => {
+  const query = { instrument, isAdjusted: false };
+  const { bars } = await loadDailyBars({ ...query, countBack: WHOLE_HISTORY });
+  const market = await loadDailyBars({
+    countBack: Math.ceil((Date.now() - Date.parse(from)) / DAY),
+    instrument: TAIEX,
+    isAdjusted: false,
+  });
+  // The index may not go back as far as the stock.
+  const dates = [...bars, ...market.bars].map(({ time }) =>
+    new Date(time).toISOString().slice(0, 10),
+  );
+  return [...new Set(dates)].toSorted();
+};
+
+/**
+ * Puts in the days the market was open that no report has the stock on, which are days of zeros. The
+ * margin report has a stock traded on margin on every day, so the last day of that one is the last
+ * that is out. Any other is only reported when the institutions trade it: it had none up to yesterday.
+ * What the institutions did before their reports begin is not known, which is not zero.
+ */
+const fillDays = (days: ChipDay[], tradingDates: string[]): ChipDay[] => {
+  const last = days.at(-1);
+  if (!last) {
+    return days;
+  }
+  const end = last.margin === null ? addDays(getTaiwanDate(), -1) : last.date;
+  const since = days.find(hasFlows)?.date;
+  const known = new Set(days.map(({ date }) => date));
+  const missing = tradingDates
+    .filter((date) => date > days[0].date && date <= end && !known.has(date))
+    .map((date) => {
+      const net = since !== undefined && date >= since ? 0 : null;
+      return { date, dealer: net, foreign: net, margin: null, short: null, trust: net };
+    });
+  return [...days, ...missing].toSorted((a, b) => a.date.localeCompare(b.date));
+};
+
 const fetchDays = async (instrument: Instrument, known: ChipDay[]): Promise<ChipDay[]> => {
   const last = known.at(-1);
   const from = last ? addDays(last.date, -REVISED_DAYS) : EARLIEST;
   const reports = await fetchChipReports(instrument.id, from);
-  const { bars } = await loadDailyBars({
-    countBack: WHOLE_HISTORY,
-    instrument,
-    isAdjusted: false,
-  });
+  const tradingDates = await loadTradingDates(instrument, from);
   const added = readChipDays(reports, {
     flowsSince: known.find(hasFlows)?.date,
-    tradingDates: bars.map(({ time }) => new Date(time).toISOString().slice(0, 10)),
+    tradingDates,
   });
-  return added.length > 0 ? [...known.filter(({ date }) => date < added[0].date), ...added] : known;
+  const days =
+    added.length > 0 ? [...known.filter(({ date }) => date < added[0].date), ...added] : known;
+  return fillDays(days, tradingDates);
 };
 
 const describeChips = (instrument: Instrument): ReportSource<ChipDay> => ({

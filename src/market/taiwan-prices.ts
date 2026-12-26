@@ -15,13 +15,18 @@ const PRICE_ROW = z.object({
 
 export type TaiwanPriceRow = z.output<typeof PRICE_ROW>;
 
-/** Daily bars out of FinMind's rows. A day without trading comes with prices of 0. */
+/**
+ * Daily bars out of FinMind's rows, without the days the stock did not trade. Those come with prices
+ * of 0, or adjusted with the last price again and no volume. A day locked at its limit is as flat,
+ * but has a volume.
+ */
 export const readTaiwanPrices = (rows: TaiwanPriceRow[]): Bar[] =>
-  rows.flatMap(({ close, date, max, min, open, Trading_Volume: volume }) =>
-    open > 0 && close > 0
-      ? [{ close, high: max, low: min, open, time: Date.parse(date), volume }]
-      : [],
-  );
+  rows.flatMap(({ close, date, max: high, min: low, open, Trading_Volume: volume }) => {
+    const isRepeated = volume === 0 && open === high && high === low && low === close;
+    return open > 0 && close > 0 && !isRepeated
+      ? [{ close, high, low, open, time: Date.parse(date), volume }]
+      : [];
+  });
 
 /**
  * The daily bars of a Taiwan stock, oldest first: as it traded, or adjusted for what was paid out,

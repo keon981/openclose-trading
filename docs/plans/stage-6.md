@@ -50,7 +50,7 @@ Stage 6 承接使用者於 2026-12-27 確認的「重要不緊急」分類，並
 |---|---|---|---|---|---|
 | 6.1 | 準優先於遠原則與 D9 商品細分類、補收 `^TWOII` | 無 | claude | grok + gemini | 已完成 |
 | 6.2 | D2 進階：減資、面額變更、ETF 分割自動重抓 | 6.1 | claude | grok + gemini | 已完成 |
-| 6.3 | D4 冷門股無一般交易成交日日曆語意 | 6.1 | claude | grok + gemini | 待指派 |
+| 6.3 | D4 冷門股無一般交易成交日日曆語意 | 6.1 | claude | grok + gemini | 已完成 |
 | 6.4 | D10 期貨近月連續換月價差調整（`B-ADJ`） | 無 | claude | grok + gemini | 待指派 |
 | 6.5 | D7 進階：整股／整口約束與保證金追繳引擎 | 6.1 | claude | grok + gemini | 待指派 |
 
@@ -115,12 +115,12 @@ Stage 6 承接使用者於 2026-12-27 確認的「重要不緊急」分類，並
 
 對應測試：新增 `src/__tests__/unit/taiwan-prices.test.ts`，並更新 `chips.test.ts`、`taiwan-chips.test.ts`、`screening.test.ts`、`stock-metrics.test.ts`。
 
-- [ ] **6.3.1** 消除未還原與付費還原日 K 日曆分叉（`taiwan-prices.ts`）
+- [x] **6.3.1** 消除未還原與付費還原日 K 日曆分叉（`taiwan-prices.ts`）
   - 維持不把 `open <= 0 || close <= 0` 畫進 K 線圖。
   - 同時過濾付費還原表在無一般交易成交日沿用前收產生的假平盤零量棒（`volume === 0 && open === high && high === low && low === close`），保留有成交量的一字漲跌停（`volume > 0` 必保留），與 `yahoo.ts` 口徑一致。
-- [ ] **6.3.2** 籌碼日曆對齊市場開市日（`server/chips.ts`）
+- [x] **6.3.2** 籌碼日曆對齊市場開市日（`server/chips.ts`）
   - `fetchDays` 傳給 `readChipDays` 的 `tradingDates` 改以市場交易日曆（例如大盤 `^TWII` 的交易日或 `market_data.collection` 中交易所開市日與個股 `bars` 之聯集）補齊掛牌區間內所有市場開市日，避免冷門股無成交日被跳過導致近 5／20 日法人合計與連買連賣失真。
-- [ ] **6.3.3** 選股器保留最新日無一般成交的冷門股（`server/screening.ts`、`stock-metrics.ts`）
+- [x] **6.3.3** 選股器保留最新日無一般成交的冷門股（`server/screening.ts`、`stock-metrics.ts`）
   - 移除 `having max(bar.date) = newest` 與只抓 `daily_price where date = newest` 的限制，納入試算視窗 `[oldest, newest]` 內有有效成交且仍在 `instrument` 清單內的台股標的。
   - 最新有效成交日早於 `newest` 時：當日 `volume` 與 `turnover` 記為 `0`（不可沿用數日前量額）；價位與技術指標沿用有效歷史收盤序列；`volumeRatio` 以今日量 `0` 計算。
 

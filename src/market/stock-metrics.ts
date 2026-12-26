@@ -15,6 +15,8 @@ export interface StockHistory {
   close: number[];
   /** Net shares bought on each trading day. */
   flows: Record<'dealer' | 'foreign' | 'trust', number[]>;
+  /** Whether it traded on the newest day. If not, its prices end on the last day it did. */
+  hasTraded: boolean;
   high: number[];
   /** Percent held by the holders of over 1,000 lots, week by week; null where the list lacks it. */
   holdings: Holding[];
@@ -22,10 +24,10 @@ export interface StockHistory {
   /** Balances in lots, day by day; none for a stock that is not traded on margin. */
   margins: { margin: number; short: number }[];
   revenue: Pick<StockMetrics, 'revenueCumulative' | 'revenueMonth' | 'revenueYear'>;
-  /** Of the newest day, in dollars. */
+  /** Of the last day it traded, in dollars. */
   turnover: number;
   valuation: Pick<StockMetrics, 'dividendYield' | 'pbRatio' | 'peRatio'>;
-  /** In shares. */
+  /** In shares, on the days it traded. */
   volume: number[];
 }
 
@@ -64,7 +66,10 @@ const countRecord = (close: number[], beats: (other: number, last: number) => bo
   return Math.min(close.length - 2 - rival, YEAR);
 };
 
-const calculatePrices = ({ close, high, low, turnover, volume }: StockHistory) => {
+const calculatePrices = (history: StockHistory) => {
+  const { close, high, low } = history;
+  const turnover = history.hasTraded ? history.turnover : 0;
+  const volume = history.hasTraded ? history.volume : [...history.volume, 0];
   const price = close.at(-1);
   const getChange = (days: number): number | null =>
     getPercentChange(price, close.at(-1 - days) ?? null);

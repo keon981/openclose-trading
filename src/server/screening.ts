@@ -75,12 +75,12 @@ const readHistories = (
         json_agg(bar.high order by bar.date) as high,
         json_agg(bar.low order by bar.date) as low,
         json_agg(bar.volume order by bar.date) as volume,
-        (array_agg(bar.turnover order by bar.date desc))[1] as turnover
+        (array_agg(bar.turnover order by bar.date desc))[1] as turnover,
+        max(bar.date) = ${newest} as "hasTraded"
       from ${dailyPrice} as bar
       where ${inArray(sql`bar.symbol`, symbols)}
         and bar.date between ${oldest} and ${newest}
       group by bar.symbol
-      having max(bar.date) = ${newest}
     ) as price
     cross join lateral (
       select
@@ -121,8 +121,8 @@ const readHistories = (
   `);
 
 /**
- * Works out the metrics of every Taiwan stock that traded on the newest day, out of the prices of
- * as many trading days as `days`.
+ * Works out the metrics of every listed Taiwan stock that traded on any of the newest `days` trading
+ * days, out of its prices on those.
  */
 export const calculateAllMetrics = async (
   days: number,
@@ -137,9 +137,15 @@ export const calculateAllMetrics = async (
   if (!newest || !oldest) {
     throw new Error('No day has the prices of both exchanges yet');
   }
-  const traded = await queryRows<{ symbol: string }>(
-    sql`select symbol from ${dailyPrice} where date = ${newest} order by symbol`,
-  );
+  const traded = await queryRows<{ symbol: string }>(sql`
+    select item.id as symbol
+    from ${instrument} as item
+    where item.market = 'tw' and exists (
+      select 1 from ${dailyPrice}
+      where symbol = item.id and date between ${oldest} and ${newest}
+    )
+    order by item.id
+  `);
   const rows: StockMetricsRow[] = [];
   for (let start = 0; start < traded.length; start += STOCKS_AT_ONCE) {
     const symbols = traded.slice(start, start + STOCKS_AT_ONCE).map(({ symbol }) => symbol);

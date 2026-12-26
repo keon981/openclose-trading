@@ -6,6 +6,7 @@ import { calculateMetrics, type StockHistory } from '../../market/stock-metrics.
 const createHistory = (close: number[], changes: Partial<StockHistory> = {}): StockHistory => ({
   close,
   flows: { dealer: [], foreign: [], trust: [] },
+  hasTraded: true,
   high: close.map((price) => price + 1),
   holdings: [],
   low: close.map((price) => price - 1),
@@ -76,6 +77,16 @@ describe('calculateMetrics', () => {
       rsi: null,
       volumeRatio: null,
     });
+  });
+
+  test('has no volume on the newest day for a stock that did not trade on it', () => {
+    const close = count(12, (index) => 100 + index);
+    const [traded, idle] = [true, false].map((hasTraded) =>
+      calculateMetrics(createHistory(close, { hasTraded, turnover: 200_000_000 })),
+    );
+    expect(traded).toMatchObject({ turnover: 2, volume: 1000, volumeRatio: 1 });
+    // The rest is as of the last day it traded.
+    expect(idle).toEqual({ ...traded, turnover: 0, volume: 0, volumeRatio: 0 });
   });
 
   test('sums the net buying and measures the margin trading', () => {
