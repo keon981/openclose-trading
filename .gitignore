@@ -12,3 +12,10 @@ dist/
 tsconfig.tsbuildinfo
 vite.config.ts.timestamp-*
 .DS_Store
+
+# Local multi-AI discussion files. Skills under .agents/skills/ stay trackable.
+.agents/*.jsonl
+.agents/*.md
+.agents/gemini/
+.agents/grok/
+.agents/historys/
