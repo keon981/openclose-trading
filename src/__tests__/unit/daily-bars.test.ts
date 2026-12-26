@@ -249,6 +249,84 @@ describe('loadDailyBars of a broker', () => {
   });
 });
 
+describe('loadDailyBars of an index', () => {
+  const loadIndex = (id: string) =>
+    loadDailyBars({
+      countBack: 1,
+      instrument: { ...createStock(id), type: 'index' },
+      isAdjusted: false,
+    });
+  const save = (id: string, source: NewBars['source'], checkedAt = Date.now()) => {
+    listed.add(id);
+    // Checked now and up to today, there is nothing new to ask for.
+    saved.set(`${id}|false`, { bars: [toBar(20, 20), toBar(0, 30)], checkedAt, source });
+  };
+
+  beforeEach(() => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  });
+
+  it('should take the place of what is saved of Yahoo once there is a broker', async () => {
+    const fetch = answerAsBroker([10]);
+    save('^70', 'yahoo');
+    expect(await loadIndex('^70')).toEqual({
+      bars: [toBar(10, 10)],
+      isStandIn: false,
+      source: 'fugle',
+    });
+    expect(saved.get('^70|false')).toMatchObject({ bars: [toBar(10, 10)], source: 'fugle' });
+    const asked = fetch.mock.calls.length;
+    await loadIndex('^70');
+    expect(fetch).toHaveBeenCalledTimes(asked);
+    expect(fetchYahooBars).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['^71', 'refuses', 429],
+    ['^72', 'fails', 500],
+    ['^73', 'has nothing', 404],
+  ])(
+    'should keep %s when the broker %s, and leave that alone for a while',
+    async (id, _, status) => {
+      const fetch = answerAsBroker([10], status);
+      save(id, 'yahoo');
+      const old = saved.get(`${id}|false`);
+      for (let round = 0; round < 2; round += 1) {
+        expect(await loadIndex(id)).toEqual({
+          bars: [toBar(0, 30)],
+          isStandIn: false,
+          source: 'yahoo',
+        });
+      }
+      expect(saved.get(`${id}|false`)).toBe(old);
+      expect(fetch).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it('should still get the new days from Yahoo while the broker fails', async () => {
+    answerAsBroker([10], 500);
+    listed.add('^74');
+    saved.set('^74|false', { bars: [toBar(20, 20)], checkedAt: 0, source: 'yahoo' });
+    expect(await loadIndex('^74')).toMatchObject({ bars: [toBar(10, 30)], source: 'yahoo' });
+    expect(saved.get('^74|false')?.bars).toEqual(YAHOO_BARS);
+  });
+
+  it('should not give up what is of a broker for Yahoo when the key is gone', async () => {
+    save('^75', 'fugle');
+    expect(await loadIndex('^75')).toMatchObject({ bars: [toBar(0, 30)], source: 'fugle' });
+    expect(saved.get('^75|false')?.source).toBe('fugle');
+    expect(fetchYahooBars).not.toHaveBeenCalled();
+  });
+
+  it('should leave a stock with the source it is from', async () => {
+    const fetch = answerAsBroker([10]);
+    save('76', 'yahoo');
+    expect(await load('76')).toMatchObject({ source: 'yahoo' });
+    expect(fetch).not.toHaveBeenCalled();
+    expect(fetchTaiwanPrices).not.toHaveBeenCalled();
+  });
+});
+
 describe('loadDailyBars after an ex-dividend day', () => {
   const toDate = (daysAgo: number): string =>
     new Date(TODAY - daysAgo * DAY).toISOString().slice(0, 10);

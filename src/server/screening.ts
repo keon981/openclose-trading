@@ -167,8 +167,15 @@ export const loadScreenTable = async (): Promise<ScreenTable> => {
   const [rows, [last]] = await Promise.all([
     queryRows<ScreenRow>(sql`
       select metric.symbol, metric.metrics, item.name,
-        case when item.type = 'etf' then 'ETF' else coalesce(company.industry, '其他') end
-          as industry
+        case item.type
+          when 'bond_etf' then '債券 ETF'
+          when 'etf' then 'ETF'
+          when 'etn' then 'ETN'
+          when 'preferred' then '特別股'
+          when 'reit' then 'REIT'
+          when 'tdr' then 'TDR'
+          else coalesce(company.industry, '其他')
+        end as industry
       from ${screenMetric} as metric
       join ${instrument} as item on item.id = metric.symbol
       left join lateral (

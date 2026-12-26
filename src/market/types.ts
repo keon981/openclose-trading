@@ -1,7 +1,29 @@
 /** `futures` are those of the US, `taifex` those of Taiwan. */
 export type Market = 'crypto' | 'futures' | 'taifex' | 'tw' | 'us';
 
-export type InstrumentType = 'crypto' | 'etf' | 'futures' | 'index' | 'stock';
+export type InstrumentType =
+  | 'bond_etf'
+  | 'crypto'
+  | 'etf'
+  | 'etn'
+  | 'futures'
+  | 'index'
+  | 'preferred'
+  | 'reit'
+  | 'stock'
+  | 'tdr';
+
+/** What the Taiwan exchanges trade in the price steps of a fund. */
+export const isTaiwanFundType = (type?: string): boolean =>
+  type === 'bond_etf' || type === 'etf' || type === 'etn' || type === 'reit';
+
+/** What they trade in the price steps of a stock. */
+export const isTaiwanEquityType = (type?: string): boolean =>
+  type === 'preferred' || type === 'stock' || type === 'tdr';
+
+/** Whatever they list, but for an index. A US stock or fund has one of these types as well. */
+export const isTaiwanSecurityType = (type?: string): boolean =>
+  isTaiwanEquityType(type) || isTaiwanFundType(type);
 
 export const TIMEFRAMES = ['1m', '5m', '15m', '30m', '1h', '1d', '1w', '1M'] as const;
 

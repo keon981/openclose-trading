@@ -48,7 +48,7 @@ Stage 6 承接使用者於 2026-12-27 確認的「重要不緊急」分類，並
 
 | 切片 | 名稱 | 前置依賴 | `code` | `review` | 狀態 |
 |---|---|---|---|---|---|
-| 6.1 | 準優先於遠原則與 D9 商品細分類、補收 `^TWOII` | 無 | claude | grok + gemini | 待開工 |
+| 6.1 | 準優先於遠原則與 D9 商品細分類、補收 `^TWOII` | 無 | claude | grok + gemini | 已完成 |
 | 6.2 | D2 進階：減資、面額變更、ETF 分割自動重抓 | 6.1 | claude | grok + gemini | 待指派 |
 | 6.3 | D4 冷門股無一般交易成交日日曆語意 | 6.1 | claude | grok + gemini | 待指派 |
 | 6.4 | D10 期貨近月連續換月價差調整（`B-ADJ`） | 無 | claude | grok + gemini | 待指派 |
@@ -60,33 +60,34 @@ Stage 6 承接使用者於 2026-12-27 確認的「重要不緊急」分類，並
 
 ## Slice 6.1 — 準優先於遠原則與 D9 商品細分類、補收 `^TWOII`
 
-主要檔案：`src/market/types.ts`、`src/market/catalog.ts`、`src/market/daily-series.ts`、`src/market/dividends.ts`、`src/market/chips.ts`、`src/market/trading-costs.ts`、`src/server/catalog.ts`、`src/server/bars.ts`、`src/server/fundamentals.ts`、`src/server/screening.ts`、`durable-objects/quote-gateway.ts`、`src/chart/data-feed.ts`、`src/chart/market-rules.ts`、`src/chart/chip-indicators.ts`、`src/chart/strategy-indicator.ts`
+主要檔案：`src/market/types.ts`、`src/market/catalog.ts`、`src/market/daily-series.ts`、`src/market/dividends.ts`、`src/market/chips.ts`、`src/market/trading-costs.ts`、`src/server/catalog.ts`、`src/server/bars.ts`、`src/server/daily-bars.ts`、`src/server/fundamentals.ts`、`src/server/screening.ts`、`durable-objects/quote-gateway.ts`、`src/chart/data-feed.ts`、`src/chart/market-rules.ts`、`src/chart/chip-indicators.ts`、`src/chart/strategy-indicator.ts`
 
 對應測試：新增 `src/__tests__/unit/catalog.test.ts`，並更新既有受影響測試。
 
-- [ ] **6.1.1** 鎖定「準優先於遠」原則（`daily-series.ts`、`bars.ts`、`quote-gateway.ts`）
+- [x] **6.1.1** 鎖定「準優先於遠」原則（`daily-series.ts`、`bars.ts`、`quote-gateway.ts`）
   - `getDailySources`：當 `type === 'index'` 時回傳 `[...brokers, 'yahoo']`（有券商金鑰優先用券商 `IX0001`/`IX0043`，失敗或無金鑰再回退 Yahoo）。
   - `src/server/bars.ts`：移除 `index` 週／月 K 優先走 Yahoo 的特例，有券商金鑰時統一走券商優先、Yahoo 備援。
   - `durable-objects/quote-gateway.ts`：非即時模式（`taiwan`）呼叫 `fetchYahooQuotes` 後，若有台股指數（如 `^TWOII`）未被 Yahoo 回傳且 `getLiveBroker()` 可用，針對缺漏的指數補查 `fetchBrokerQuotes`；無金鑰時安全回傳不報錯。
-- [ ] **6.1.2** D9 商品清單細分類與補收 `^TWOII`（`types.ts`、`catalog.ts`、`server/catalog.ts`）
+  - `src/server/daily-bars.ts`（L1）：已存台股指數日 K 的 `state.source` 若不是目前最佳來源 `sources[0]`（例如已存 Yahoo、現在有券商金鑰），不應因 `isSeriesCurrent` 早退或沿用舊來源，須改從 `sources` 整份重抓升級；若券商失敗或仍回退同來源，須進入冷卻並保留舊序列不報錯。個股仍維持 `PRODUCT.md` 第 7 條（按「重新抓取」才換來源）。
+- [x] **6.1.2** D9 商品清單細分類與補收 `^TWOII`（`types.ts`、`catalog.ts`、`server/catalog.ts`）
   - `InstrumentType` 擴充為 `'bond_etf' | 'crypto' | 'etf' | 'etn' | 'futures' | 'index' | 'preferred' | 'reit' | 'stock' | 'tdr'`，並匯出語意輔助函式（`isTaiwanFundType`、`isTaiwanEquityType`、`isTaiwanSecurityType`）。（DB `instrument.type` 為 `text`，不需 migration。）
-  - `src/market/catalog.ts` 補收 `TPEX_INDEX`（`id: '^TWOII'`, `name: '櫃買指數'`, `exchange: 'TPEx'`, `sourceSymbol: '^TWOII'`, `type: 'index'`），並實作 `classifyTaiwanInstrument(id)`：
-    - `/^00\d{3,}B$/` → `'bond_etf'`
-    - `/^02\d{4}$/` → `'etn'`
+  - `src/market/catalog.ts` 補收 `TPEX_INDEX`（`id: '^TWOII'`, `name: '櫃買指數'`, `exchange: 'TPEx'`, `sourceSymbol: '^TWOII'`, `type: 'index'`；註：Yahoo 無 `^TWOII`，無券商金鑰時搜得到但開不出圖，有券商金鑰即走 `IX0043`），並實作 `classifyTaiwanInstrument(id)`：
+    - `/^00\d{3}[BCD]$/` → `'bond_etf'`（涵蓋被動債券 `B`、外幣債券 `C`、主動式債券 `D`）
+    - `/^02\d{3}[\dBLR]$/` → `'etn'`（第六碼含流水數字及 `B`/`L`/`R`）
     - `/^01\d{3}T$/` → `'reit'`
     - `/^0/` → `'etf'`
     - `/^91\d{2,4}$/` → `'tdr'`
     - `/^[1-9]\d{3}[A-Z]\d?$/` → `'preferred'`
     - 其餘 → `'stock'`
   - `src/server/catalog.ts`：`hasInstruments` 同步檢查 `^TWII` 與 `^TWOII`，確保既有 DB 自動觸發 `syncCatalog` 補收 `^TWOII` 並重分類既有台股商品。
-- [ ] **6.1.3** 連動所有 `InstrumentType` 消費端
+- [x] **6.1.3** 連動所有 `InstrumentType` 消費端
   - `src/chart/data-feed.ts`：`TYPE_NAMES` 補齊 `債券 ETF`、`ETN`、`特別股`、`REIT`、`TDR`。
   - `src/chart/market-rules.ts`：`etf`/`bond_etf`/`etn`/`reit` 用 `TAIWAN_FUND_STEPS` + `volumeUnit: 1000`（僅 `reit` 設 10% 漲跌停）；`stock`/`preferred`/`tdr` 用 `TAIWAN_STOCK_STEPS` + `volumeUnit: 1000` + 10% 漲跌停；`getMarketConfig` 給 `@tradecanvas/chart` 的 `type` 維持 `'crypto' | 'futures' | 'stock'`。
   - `src/market/dividends.ts`：`paysDividends` 支援 `stock`/`etf`/`bond_etf`/`reit`/`preferred`/`tdr`（不含 `etn`）。
   - `src/market/chips.ts` 與 `src/chart/chip-indicators.ts`：支援全部 7 種台股有價證券。
   - `src/server/fundamentals.ts`：`isCompany` 維持僅 `market === 'tw' && type === 'stock'`。
   - `src/server/screening.ts`：產業別 SQL 依細分類顯示 `'債券 ETF'`、`'ETF'`、`'ETN'`、`'REIT'`、`'特別股'`、`'TDR'`。
-  - `src/market/trading-costs.ts`：`stock`/`preferred` 稅 `0.3%`；`etf`/`etn`/`reit`/`tdr` 稅 `0.1%`；`bond_etf` 稅 `0%`；`strategy-indicator.ts` 的 `hasDividends` 改複用 `paysDividends`。
+  - `src/market/trading-costs.ts`：`stock`/`preferred` 稅 `0.3%`；`etf`/`etn`/`tdr` 稅 `0.1%`；`bond_etf`/`reit` 稅 `0%`（依《不動產證券化條例》第 49 條與債券 ETF 停徵證交稅規定，D 類主動式債券 ETF 不另做日期切換）；`strategy-indicator.ts` 的 `hasDividends` 改複用 `paysDividends`。
 
 ---
 

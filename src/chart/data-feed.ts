@@ -81,11 +81,16 @@ const isWithin = (
 };
 
 const TYPE_NAMES: Record<InstrumentType, string> = {
+  bond_etf: '債券 ETF',
   crypto: '加密貨幣',
   etf: 'ETF',
+  etn: 'ETN',
   futures: '期貨',
   index: '指數',
+  preferred: '特別股',
+  reit: 'REIT',
   stock: '股票',
+  tdr: 'TDR',
 };
 
 const fetchBars = async ({ signal, ...query }: BarsRange): Promise<SourcedBars> =>

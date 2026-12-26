@@ -1,7 +1,21 @@
 import { describe, expect, test } from 'vite-plus/test';
-import { findInvestor, getNet, groupHolders, listStreaks } from '../../market/chips.ts';
+import { findInvestor, getNet, groupHolders, hasChips, listStreaks } from '../../market/chips.ts';
 import { readHolderDistributions } from '../../market/fundamentals.ts';
 import { MARKET_LISTS } from '../__mocks__/market-lists.ts';
+
+describe('hasChips', () => {
+  test.each(['bond_etf', 'etf', 'etn', 'preferred', 'reit', 'stock', 'tdr'] as const)(
+    'covers a Taiwan %s, but nothing abroad',
+    (type) => {
+      expect(hasChips({ market: 'tw', type })).toBe(true);
+      expect(hasChips({ market: 'us', type })).toBe(false);
+    },
+  );
+
+  test('leaves out an index', () => {
+    expect(hasChips({ market: 'tw', type: 'index' })).toBe(false);
+  });
+});
 
 describe('groupHolders', () => {
   const [week] = readHolderDistributions(MARKET_LISTS.holders).filter(

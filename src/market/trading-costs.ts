@@ -31,10 +31,17 @@ export const getTradingCosts = ({ currency, type }: TradedSymbol): TradingCosts 
     return NO_COSTS;
   }
   switch (type) {
+    case 'bond_etf':
+    case 'reit':
+      // The tax is suspended on the former, and the law on securitised property exempts the latter.
+      return { feePercent: TAIWAN_FEE, taxPercent: 0 };
     case 'etf':
+    case 'etn':
+    case 'tdr':
       return { feePercent: TAIWAN_FEE, taxPercent: TAIWAN_FUND_TAX };
     case 'futures':
       return { feePercent: 0, isBuyTaxed: true, taxPercent: TAIWAN_FUTURES_TAX };
+    case 'preferred':
     case 'stock':
       return { feePercent: TAIWAN_FEE, taxPercent: TAIWAN_STOCK_TAX };
     default:

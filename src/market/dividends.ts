@@ -1,9 +1,12 @@
 import { getTradingDate, type TradingCalendar } from './sessions.ts';
-import type { Bar, Instrument } from './types.ts';
+import { isTaiwanSecurityType, type Bar, type Instrument } from './types.ts';
 
-/** Whether an instrument can pay dividends, so that its prices can be adjusted for them. */
+/**
+ * Whether an instrument can pay dividends, so that its prices can be adjusted for them. The notes
+ * of Taiwan are left out, though a few do pay.
+ */
 export const paysDividends = ({ market, type }: Pick<Instrument, 'market' | 'type'>): boolean =>
-  (market === 'tw' || market === 'us') && (type === 'etf' || type === 'stock');
+  (market === 'tw' || market === 'us') && isTaiwanSecurityType(type) && type !== 'etn';
 
 export const scaleBar = (bar: Bar, factor: number): Bar => ({
   ...bar,

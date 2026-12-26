@@ -1,5 +1,5 @@
 import type { HolderDistribution } from './fundamentals.ts';
-import type { Instrument } from './types.ts';
+import { isTaiwanSecurityType, type Instrument } from './types.ts';
 
 /** A trading day of a Taiwan stock's chips, in lots of 1,000 shares. */
 export interface ChipDay {
@@ -20,7 +20,7 @@ export const hasFlows = (day: ChipDay): day is FlowDay => day.foreign !== null;
 
 /** Whether the exchanges report who trades it. */
 export const hasChips = ({ market, type }: Pick<Instrument, 'market' | 'type'>): boolean =>
-  market === 'tw' && (type === 'etf' || type === 'stock');
+  market === 'tw' && isTaiwanSecurityType(type);
 
 export type ChipInvestor = 'dealer' | 'foreign' | 'total' | 'trust';
 

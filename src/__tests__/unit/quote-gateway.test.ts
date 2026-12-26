@@ -8,20 +8,26 @@ vi.mock('void-fate/server', () => ({
 }));
 vi.mock('../../fate/live.ts', () => ({ fateStream: {} }));
 
-const { fetchYahooQuotes, saveQuotes } = vi.hoisted(() => ({
+const { fetchBrokerQuotes, fetchYahooQuotes, getLiveBroker, saveQuotes } = vi.hoisted(() => ({
+  fetchBrokerQuotes: vi.fn<(broker: object, instruments: { id: string }[]) => Promise<object[]>>(),
   fetchYahooQuotes: vi.fn<() => Promise<object[]>>(),
-  saveQuotes: vi.fn<() => Promise<string[]>>(),
+  getLiveBroker: vi.fn<() => object | undefined>(),
+  saveQuotes: vi.fn<(quotes: object[]) => Promise<string[]>>(),
 }));
 vi.mock('../../market/brokers.ts', () => ({
-  fetchBrokerQuotes: async () => [],
-  getLiveBroker: () => ({ id: 'fugle', name: '富果' }),
+  fetchBrokerQuotes,
+  getLiveBroker,
   QUOTES_A_MINUTE: { fubon: 240, fugle: 40 },
 }));
 vi.mock('../../market/yahoo.ts', () => ({ createYahooClient: () => ({}), fetchYahooQuotes }));
 vi.mock('../../market/sessions.ts', () => ({ expectsPrices: () => true }));
 vi.mock('../../server/catalog.ts', () => ({
   readInstruments: async (ids: string[]) =>
-    ids.map((id) => ({ id, market: id === '2330' ? 'tw' : 'us' })),
+    ids.map((id) => ({
+      id,
+      market: id === '2330' || id.startsWith('^TW') ? 'tw' : 'us',
+      type: id.startsWith('^') ? 'index' : 'stock',
+    })),
 }));
 vi.mock('../../server/futures.ts', () => ({}));
 vi.mock('../../server/quotes.ts', () => ({ saveQuotes }));
@@ -36,6 +42,51 @@ describe('paceBroker', () => {
     [240, 100, { batch: 4, wait: 1000 }],
   ])('should keep to %i requests a minute for %i symbols', (perMinute, count, pace) => {
     expect(paceBroker(perMinute, count)).toEqual(pace);
+  });
+});
+
+beforeEach(() => {
+  fetchBrokerQuotes.mockReset().mockResolvedValue([]);
+  getLiveBroker.mockReset().mockReturnValue({ id: 'fugle', name: '富果' });
+});
+
+describe('asking once for the prices of Taiwan', () => {
+  const { alarm } = QuoteGateway as unknown as { alarm: (context: object) => Promise<void> };
+
+  /** What is saved of a round in which Yahoo answers with `quotes`, and what is still to ask for. */
+  const poll = async (quotes: { id: string }[]) => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    fetchYahooQuotes.mockReset().mockResolvedValue(quotes);
+    saveQuotes.mockReset().mockResolvedValue([]);
+    const state = {
+      catalogDueAt: Infinity,
+      leases: { '2330': Infinity, '^TWII': Infinity, '^TWOII': Infinity },
+      settled: {},
+      sources: {},
+    };
+    await alarm({ setAlarm: async () => undefined, state });
+    return { saved: saveQuotes.mock.calls.flatMap(([saved]) => saved), state };
+  };
+
+  it('should get the index that Yahoo lacks from the broker, and nothing else', async () => {
+    fetchBrokerQuotes.mockResolvedValue([{ id: '^TWOII' }]);
+    const { saved } = await poll([{ id: '^TWII' }]);
+    expect(fetchBrokerQuotes.mock.calls.map(([, asked]) => asked.map(({ id }) => id))).toEqual([
+      ['^TWOII'],
+    ]);
+    expect(saved).toEqual([{ id: '^TWII' }, { id: '^TWOII' }]);
+  });
+
+  it('should keep what Yahoo has without a key, or when the broker fails', async () => {
+    getLiveBroker.mockReturnValue(undefined);
+    expect((await poll([{ id: '^TWII' }])).saved).toEqual([{ id: '^TWII' }]);
+    expect(fetchBrokerQuotes).not.toHaveBeenCalled();
+
+    getLiveBroker.mockReturnValue({ id: 'fugle', name: '富果' });
+    fetchBrokerQuotes.mockRejectedValue(new Error('down'));
+    const { saved, state } = await poll([{ id: '^TWII' }]);
+    expect(saved).toEqual([{ id: '^TWII' }]);
+    expect(state.sources).toMatchObject({ taiwan: { failures: 0 } });
   });
 });
 

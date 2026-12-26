@@ -46,14 +46,14 @@ describe('getDailySources', () => {
     expect(getDailySources({ type: 'index' }, false, keys)).toEqual(['yahoo']);
   });
 
-  it('should put what the keys open before Yahoo, except for an index', () => {
+  it('should put what the keys open before Yahoo, for an index as well', () => {
     const keys = { broker: 'fugle', hasFinMind: true } as const;
     expect(getDailySources({ type: 'stock' }, true, keys)).toEqual(['finmind', 'fugle', 'yahoo']);
     expect(getDailySources({ type: 'stock' }, true, { ...keys, hasFinMind: false })).toEqual([
       'fugle',
       'yahoo',
     ]);
-    expect(getDailySources({ type: 'index' }, false, keys)).toEqual(['yahoo', 'fugle']);
+    expect(getDailySources({ type: 'index' }, false, keys)).toEqual(['fugle', 'yahoo']);
   });
 });
 

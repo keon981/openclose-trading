@@ -82,14 +82,6 @@ export const loadBars = async (query: BarsQuery): Promise<SourcedBars> => {
       if (!broker) {
         return { bars: await load('yahoo', fetchBarsOfYahoo), isStandIn: false, source: 'yahoo' };
       }
-      if (instrument.type === 'index' && !isIntraday(timeframe)) {
-        // Yahoo's go back further, and are the first choice.
-        try {
-          return { bars: await load('yahoo', fetchBarsOfYahoo), isStandIn: false, source: 'yahoo' };
-        } catch (error) {
-          console.error(`Bars of ${id} from Yahoo failed:`, error);
-        }
-      }
       try {
         const bars = await load(
           broker.id,

@@ -41,8 +41,8 @@ interface Keys {
 }
 
 /**
- * Where to get daily bars, the best first: the most accurate, and of those the one that goes back
- * the furthest. FinMind only adjusts prices for those who pay.
+ * Where to get daily bars, the best first: the most accurate, however far back another one goes.
+ * FinMind only adjusts prices for those who pay, and has no index.
  */
 export const getDailySources = (
   { type }: Pick<Instrument, 'type'>,
@@ -51,7 +51,7 @@ export const getDailySources = (
 ): BarSource[] => {
   const brokers = broker ? [broker] : [];
   if (type === 'index') {
-    return ['yahoo', ...brokers];
+    return [...brokers, 'yahoo'];
   }
   return isAdjusted && !hasFinMind ? [...brokers, 'yahoo'] : ['finmind', ...brokers, 'yahoo'];
 };

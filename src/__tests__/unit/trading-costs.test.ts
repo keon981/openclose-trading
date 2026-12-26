@@ -13,6 +13,16 @@ describe('getTradingCosts', () => {
     });
   });
 
+  it.each([
+    ['preferred', 0.3],
+    ['etn', 0.1],
+    ['tdr', 0.1],
+    ['bond_etf', 0],
+    ['reit', 0],
+  ])('should tax the sale of a %s at %f%%', (type, taxPercent) => {
+    expect(getTradingCosts({ currency: 'TWD', type })).toEqual({ feePercent: 0.1425, taxPercent });
+  });
+
   it("should charge the futures' tax on both sides, and no broker's fee", () => {
     expect(getTradingCosts({ currency: 'TWD', type: 'futures' })).toEqual({
       feePercent: 0,

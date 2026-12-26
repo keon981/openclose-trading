@@ -73,6 +73,29 @@ describe('getMarketConfig', () => {
     expect(priceStepAt(50, config)).toBe(0.05);
   });
 
+  it.each([
+    ['etf', 0.05, false],
+    ['bond_etf', 0.05, false],
+    ['etn', 0.05, false],
+    ['reit', 0.05, true],
+    ['stock', 0.1, true],
+    ['preferred', 0.1, true],
+    ['tdr', 0.1, true],
+  ] as const)('should give a %s a step of %f at 50, and limits: %s', (type, step, isLimited) => {
+    const instrument = { ...TAIWAN_STOCK, type };
+    const config = getMarketConfig(instrument);
+    expect(config).toMatchObject({ type: 'stock', volumeUnit: 1000 });
+    expect([priceStepAt(50, config), getPriceStep(instrument, 50)]).toEqual([step, step]);
+    expect(computePriceLimits(50, config) !== null).toBe(isLimited);
+  });
+
+  it('should give an index no steps, lots or limits', () => {
+    const config = getMarketConfig({ ...TAIWAN_STOCK, id: '^TWOII', type: 'index' });
+    expect(config.volumeUnit).toBeUndefined();
+    expect(config.priceSteps).toBeUndefined();
+    expect(config.priceLimits).toBeUndefined();
+  });
+
   it('should know what a point of a futures contract is worth', () => {
     const worth = TAIWAN_FUTURES.map((item) => [item.id, getMarketConfig(item).contractMultiplier]);
     expect(Object.fromEntries(worth)).toMatchObject({

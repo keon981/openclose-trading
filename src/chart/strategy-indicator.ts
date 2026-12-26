@@ -22,7 +22,9 @@ import {
   type Position,
   type Strategy,
 } from '../market/backtest.ts';
+import { paysDividends } from '../market/dividends.ts';
 import { getTradingCosts } from '../market/trading-costs.ts';
+import type { InstrumentType } from '../market/types.ts';
 import type { BacktestStore, StrategyResult } from './backtest-store.ts';
 import type { ChartContext } from './chart-context.ts';
 import { getPriceStep } from './market-rules.ts';
@@ -255,7 +257,11 @@ class StrategyIndicator extends IndicatorBase {
       currency: symbol.currency ?? '',
       firstOpen: period.at(0)?.open ?? 0,
       from: period.at(0)?.time,
-      hasDividends: symbol.type === 'stock' || symbol.type === 'etf',
+      // The chart knows no market. What pays none is told by its type, wherever it trades.
+      hasDividends: paysDividends({
+        market: symbol.currency === 'TWD' ? 'tw' : 'us',
+        type: symbol.type as InstrumentType,
+      }),
       hasStart: !Number.isNaN(Date.parse(properties.startDate)),
       instanceId,
       lastClose: period.at(-1)?.close ?? 0,

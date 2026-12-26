@@ -322,6 +322,38 @@ const renewOther = async (
   return { bars: keepFinalBars(bars, source), isWhole: false };
 };
 
+/**
+ * Gets an index again, whole, from the best source once that is another than the one it is from:
+ * accuracy comes before how far back it goes. While the best one fails, what is known stays. It is
+ * never given up for Yahoo, which is the best only where there is no key.
+ */
+const upgradeIndex = async (
+  store: BarStore,
+  best: BarSource,
+  known: BarSource,
+  { instrument, isAdjusted }: Pick<DailyQuery, 'instrument' | 'isAdjusted'>,
+): Promise<boolean> => {
+  const key = { isAdjusted, symbol: instrument.id };
+  const name = `${best}|${nameSeriesTurn(key)}`;
+  if (best === known || best === 'yahoo' || Date.now() < (restUntil.get(name) ?? 0)) {
+    return false;
+  }
+  const checkedAt = Date.now();
+  try {
+    const bars = keepFinalBars(await fetchDays(best, { instrument, isAdjusted }), best);
+    if (bars.length > 0) {
+      await store.replace(key, { bars, checkedAt, source: best });
+      complete.delete(name);
+      complete.delete(`${known}|${nameSeriesTurn(key)}`);
+      return true;
+    }
+  } catch (error) {
+    console.error(`Daily bars of ${instrument.id} from ${best} failed:`, error);
+  }
+  restUntil.set(name, Date.now() + FAILURE_REST);
+  return false;
+};
+
 /** Asks the best of `sources` for what `store` lacks. */
 const updateStore = async (
   store: BarStore,
@@ -330,6 +362,13 @@ const updateStore = async (
 ): Promise<void> => {
   const key = { isAdjusted, symbol: instrument.id };
   const state = await store.readState(key);
+  if (
+    state &&
+    instrument.type === 'index' &&
+    (await upgradeIndex(store, sources[0], state.source, { instrument, isAdjusted }))
+  ) {
+    return;
+  }
   if (state && isSeriesCurrent(state)) {
     return;
   }

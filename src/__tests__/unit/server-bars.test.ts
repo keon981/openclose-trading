@@ -21,10 +21,30 @@ const toBar = (close: number): Bar => ({ close, high: 1, low: 1, open: 1, time: 
 
 it('should not name one source for the bars it remembers of another', async () => {
   vi.spyOn(console, 'error').mockImplementation(() => undefined);
-  fetchYahooBars.mockRejectedValueOnce(new Error('down')).mockResolvedValue([toBar(1)]);
-  loadBrokerBars.mockResolvedValue([toBar(2)]);
+  fetchYahooBars.mockResolvedValue([toBar(1)]);
+  loadBrokerBars.mockRejectedValueOnce(new Error('down')).mockResolvedValue([toBar(2)]);
   const instrument = { id: '^TWII', market: 'tw', type: 'index' } as Instrument;
   const query = { countBack: 5, instrument, timeframe: '1w' } as const;
-  expect(await loadBars(query)).toMatchObject({ bars: [toBar(2)], source: 'fugle' });
-  expect(await loadBars(query)).toMatchObject({ bars: [toBar(1)], source: 'yahoo' });
+  expect(await loadBars(query)).toMatchObject({
+    bars: [toBar(1)],
+    isStandIn: true,
+    source: 'yahoo',
+  });
+  expect(await loadBars(query)).toMatchObject({
+    bars: [toBar(2)],
+    isStandIn: false,
+    source: 'fugle',
+  });
 });
+
+it.each(['1w', '1M'] as const)(
+  'should ask the broker first for an index by %s',
+  async (timeframe) => {
+    fetchYahooBars.mockClear();
+    loadBrokerBars.mockReset().mockResolvedValue([toBar(2)]);
+    const instrument = { id: '^TWOII', market: 'tw', type: 'index' } as Instrument;
+    const answer = await loadBars({ countBack: 5, instrument, timeframe });
+    expect(answer).toMatchObject({ isStandIn: false, source: 'fugle' });
+    expect(fetchYahooBars).not.toHaveBeenCalled();
+  },
+);

@@ -1,7 +1,12 @@
 import type { MarketConfig, SymbolInfo } from '@tradecanvas/chart';
 import { getTradingHours } from '../market/sessions.ts';
 import { FUTURES_PRODUCTS, readFuturesSource } from '../market/taiwan-futures.ts';
-import type { Instrument } from '../market/types.ts';
+import {
+  isTaiwanEquityType,
+  isTaiwanFundType,
+  isTaiwanSecurityType,
+  type Instrument,
+} from '../market/types.ts';
 import { FALL_COLOR, RISE_COLOR } from './theme.ts';
 
 /** The price steps of the Taiwan exchanges, from each price up. Below the first it is the tick, 0.01. */
@@ -33,14 +38,16 @@ const US_POINT_VALUES: Record<string, number> = {
   'YM=F': 5,
 };
 
+const getTaiwanSteps = (type?: string): typeof TAIWAN_STOCK_STEPS =>
+  isTaiwanFundType(type) ? TAIWAN_FUND_STEPS : isTaiwanEquityType(type) ? TAIWAN_STOCK_STEPS : [];
+
 /** The least a price can move by. */
 export const getPriceStep = (
   { currency, minTick = 0.01, type }: { currency?: string; minTick?: number; type?: string } = {},
   price: number,
 ): number => {
-  const steps = type === 'etf' ? TAIWAN_FUND_STEPS : TAIWAN_STOCK_STEPS;
-  const isTaiwanese = currency === 'TWD' && (type === 'etf' || type === 'stock');
-  return (isTaiwanese && steps.findLast(({ from }) => price >= from)?.step) || minTick;
+  const steps = currency === 'TWD' ? getTaiwanSteps(type) : [];
+  return steps.findLast(({ from }) => price >= from)?.step ?? minTick;
 };
 
 const countDecimals = (tick: number): number => {
@@ -50,22 +57,19 @@ const countDecimals = (tick: number): number => {
 };
 
 const getTaiwanRules = (type: Instrument['type']): Partial<MarketConfig> => {
-  switch (type) {
-    case 'etf':
-      return { priceSteps: TAIWAN_FUND_STEPS, volumeUnit: TAIWAN_BOARD_LOT };
-    case 'stock':
-      return {
-        priceLimits: {
-          ceilingPercent: TAIWAN_LIMIT_PERCENT,
-          enabled: true,
-          floorPercent: TAIWAN_LIMIT_PERCENT,
-        },
-        priceSteps: TAIWAN_STOCK_STEPS,
-        volumeUnit: TAIWAN_BOARD_LOT,
-      };
-    default:
-      return {};
+  if (!isTaiwanSecurityType(type)) {
+    return {};
   }
+  const priceLimits = {
+    ceilingPercent: TAIWAN_LIMIT_PERCENT,
+    enabled: true,
+    floorPercent: TAIWAN_LIMIT_PERCENT,
+  };
+  return {
+    ...(isTaiwanEquityType(type) || type === 'reit' ? { priceLimits } : {}),
+    priceSteps: getTaiwanSteps(type),
+    volumeUnit: TAIWAN_BOARD_LOT,
+  };
 };
 
 /** Undefined for what is not a contract, and for one whose worth is not known here. */
@@ -75,8 +79,8 @@ const getPointValue = (instrument: Instrument): number | undefined =>
     : US_POINT_VALUES[instrument.id];
 
 /**
- * The rules the chart applies to a symbol. Only common stocks get daily limits: a fund may hold
- * foreign shares or leverage, and then the 10% does not apply.
+ * The rules the chart applies to a symbol. Stocks and REITs get daily limits: another fund may
+ * hold foreign shares or leverage, and then the 10% does not apply.
  */
 export const getMarketConfig = (instrument: Instrument): MarketConfig => {
   const { currency, exchange, market, minTick, timeZone, type } = instrument;

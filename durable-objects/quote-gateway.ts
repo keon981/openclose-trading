@@ -106,6 +106,26 @@ const getSource = ({ market }: Instrument, state: GatewayState): SourceName => {
   }
 };
 
+/**
+ * Yahoo's prices of Taiwan, with the indices it has none of from the broker, if there is a key. That
+ * the broker fails must not cost the prices that did come.
+ */
+const fetchTaiwanQuotes = async (instruments: Instrument[]): Promise<QuoteSnapshot[]> => {
+  const quotes = await fetchYahooQuotes(getYahoo(), instruments);
+  const known = new Set(quotes.map(({ id }) => id));
+  const missing = instruments.filter(({ id, type }) => type === 'index' && !known.has(id));
+  const broker = getLiveBroker();
+  if (missing.length === 0 || !broker) {
+    return quotes;
+  }
+  try {
+    return [...quotes, ...(await fetchBrokerQuotes(broker, missing))];
+  } catch (error) {
+    console.error(`Quotes of indices from ${broker.id} failed:`, error);
+    return quotes;
+  }
+};
+
 const fetchQuotes = (source: SourceName, instruments: Instrument[]): Promise<QuoteSnapshot[]> => {
   switch (source) {
     case 'binance':
@@ -120,6 +140,7 @@ const fetchQuotes = (source: SourceName, instruments: Instrument[]): Promise<Quo
     case 'database':
       return loadFuturesQuotes(instruments);
     case 'taiwan':
+      return fetchTaiwanQuotes(instruments);
     case 'yahoo':
       return fetchYahooQuotes(getYahoo(), instruments);
   }

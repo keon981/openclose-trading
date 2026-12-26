@@ -57,6 +57,11 @@ describe('paysDividends', () => {
   it.each([
     ['tw', 'stock', true],
     ['us', 'etf', true],
+    ['tw', 'bond_etf', true],
+    ['tw', 'reit', true],
+    ['tw', 'preferred', true],
+    ['tw', 'tdr', true],
+    ['tw', 'etn', false],
     ['tw', 'index', false],
     ['crypto', 'crypto', false],
     ['futures', 'futures', false],
