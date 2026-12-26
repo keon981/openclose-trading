@@ -2,11 +2,12 @@ import { env } from 'void/env';
 import { fetchBrokerHistory, getBroker, getHistoryBroker, type Broker } from '../market/brokers.ts';
 import {
   getDailySources,
+  isSamePrice,
   isSeriesCurrent,
   keepFinalBars,
   type SeriesState,
 } from '../market/daily-series.ts';
-import { fetchExDates } from '../market/ex-dates.ts';
+import { fetchExDays, type ExDay } from '../market/ex-dates.ts';
 import { FinMindPlanError } from '../market/finmind.ts';
 import { SourceRefusal } from '../market/source-refusal.ts';
 import { fetchTaiwanPrices } from '../market/taiwan-prices.ts';
@@ -87,6 +88,17 @@ const standIns = createHeldStore();
 const isSavable = ({ isAdjusted }: Pick<SeriesKey, 'isAdjusted'>, source: BarSource): boolean =>
   !isAdjusted || source !== 'yahoo';
 
+/**
+ * How often in a row a source had the day a stock went ex, with the older prices as they were, by
+ * the name of the series. It is known while the server runs.
+ */
+const unadjusted = new Map<string, { count: number; exDate: number }>();
+/** How many such answers it takes to stop asking. */
+const MOST_UNADJUSTED = 3;
+
+const isAwaitingAdjustment = (key: SeriesKey): boolean =>
+  (unadjusted.get(nameSeriesTurn(key))?.count ?? 0) >= MOST_UNADJUSTED;
+
 const savedStore: BarStore = {
   append: appendSavedBars,
   read: readSavedBars,
@@ -96,6 +108,7 @@ const savedStore: BarStore = {
     return state && isSavable(key, state.source) ? state : undefined;
   },
   async replace(key, series) {
+    unadjusted.delete(nameSeriesTurn(key));
     if (!isSavable(key, series.source)) {
       heldStore.replace(key, series);
       return;
@@ -204,19 +217,109 @@ const complete = new Set<string>();
 /** When each series whose source failed may be asked for again, while the server runs. */
 const restUntil = new Map<string, number>();
 
-const EX_DATES_TTL = 30 * 60_000;
-const rememberExDates = createCache<Map<string, string[]>>(20);
+const EX_DAYS_TTL = 30 * 60_000;
+/** How many of the newest saved days the exchange is asked about again. */
+const RECHECKED_DAYS = 3;
+const rememberExDays = createCache<Map<string, ExDay[]>>(20);
 
-/** Whether a stock went ex-dividend after `newest`, which changes all of its older prices. */
-const hasGoneEx = async ({ id, sourceSymbol }: Instrument, newest: number): Promise<boolean> => {
+/**
+ * The last day from `from` on that a stock went ex-dividend, which changes all of its older prices.
+ * That there was none at all is not kept: the exchange may just not have it yet.
+ */
+const findExDay = async (
+  { id, sourceSymbol }: Instrument,
+  from: number,
+): Promise<{ closeBefore: number | null; time: number } | undefined> => {
   const exchange = sourceSymbol.endsWith('.TWO') ? 'tpex' : 'twse';
-  const range = { from: toDate(newest + DAY), to: getTaipeiDate() };
+  const range = { from: toDate(from), to: getTaipeiDate() };
   if (range.from > range.to) {
-    return false;
+    return undefined;
   }
-  const name = `${exchange}|${range.from}|${range.to}`;
-  const dates = await rememberExDates(name, EX_DATES_TTL, () => fetchExDates(exchange, range));
-  return dates.has(id);
+  const days = await rememberExDays(
+    `${exchange}|${range.from}|${range.to}`,
+    ({ size }) => (size > 0 ? EX_DAYS_TTL : 0),
+    () => fetchExDays(exchange, range),
+  );
+  const last = days
+    .get(id)
+    ?.toSorted((a, b) => a.date.localeCompare(b.date))
+    .at(-1);
+  return last && { closeBefore: last.closeBefore, time: Date.parse(last.date) };
+};
+
+interface Renewal {
+  bars: Bar[];
+  /** Whether they take the place of all that is known, instead of adding to it. */
+  isWhole: boolean;
+}
+
+/**
+ * What a saved series of adjusted prices lacks. Around an ex-dividend day the source is asked for
+ * all of it, and nothing is taken until its bar of the day before is off the price that the exchange
+ * says it closed at: bars from before and after that do not go together. That the source answers as
+ * it did before tells nothing, as it does so both before and after it has worked the dividend in. A
+ * day that was saved already is looked at again for a while, as the exchange may have listed it late.
+ */
+const renewSaved = async (
+  key: SeriesKey,
+  { newest, source }: SeriesState,
+  instrument: Instrument,
+): Promise<Renewal> => {
+  const name = nameSeriesTurn(key);
+  const query = { instrument, isAdjusted: true };
+  const recent = await savedStore.read(key, { countBack: RECHECKED_DAYS + 1 });
+  const exDay = await findExDay(instrument, (recent.at(-RECHECKED_DAYS) ?? recent[0]).time);
+  if (!exDay) {
+    unadjusted.delete(name);
+    const bars = await fetchDays(source, query, newest + DAY);
+    return { bars: keepFinalBars(bars, source), isWhole: false };
+  }
+
+  const nothing = { bars: [], isWhole: false };
+  const { closeBefore, time: exDate } = exDay;
+  const known = unadjusted.get(name);
+  const count = known?.exDate === exDate ? known.count : 0;
+  if (count >= MOST_UNADJUSTED) {
+    return nothing;
+  }
+  const bars = keepFinalBars(await fetchDays(source, query), source);
+  if (!bars.some(({ time }) => time >= exDate)) {
+    // The day itself is not out yet, so there is no telling.
+    return nothing;
+  }
+  const dayBefore = bars.findLast(({ time }) => time < exDate);
+  const isAdjusted =
+    dayBefore !== undefined && closeBefore !== null && !isSamePrice(dayBefore.close, closeBefore);
+  const saved = recent.findLast(({ time }) => time < exDate);
+  const now = bars.find(({ time }) => time === saved?.time);
+  if (!isAdjusted || !saved || !now) {
+    unadjusted.set(name, { count: count + 1, exDate });
+    return nothing;
+  }
+  unadjusted.delete(name);
+  return isSamePrice(saved.close, now.close)
+    ? { bars: bars.filter(({ time }) => time > newest), isWhole: false }
+    : { bars, isWhole: true };
+};
+
+/** What a series lacks that is only held, or not adjusted. */
+const renewOther = async (
+  { newest, source }: SeriesState,
+  query: Pick<DailyQuery, 'instrument' | 'isAdjusted'>,
+): Promise<Renewal> => {
+  const { instrument, isAdjusted } = query;
+  if (
+    isAdjusted &&
+    instrument.type !== 'index' &&
+    (await findExDay(instrument, newest + DAY)) !== undefined
+  ) {
+    const bars = keepFinalBars(await fetchDays(source, query), source);
+    if (bars.length > 0) {
+      return { bars, isWhole: true };
+    }
+  }
+  const bars = await fetchDays(source, query, newest + DAY);
+  return { bars: keepFinalBars(bars, source), isWhole: false };
 };
 
 /** Asks the best of `sources` for what `store` lacks. */
@@ -232,22 +335,17 @@ const updateStore = async (
   }
   const checkedAt = Date.now();
   if (state) {
-    const { newest, source: known } = state;
+    const { source: known } = state;
     const name = `${known}|${nameSeriesTurn(key)}`;
     if (checkedAt < (restUntil.get(name) ?? 0)) {
       return;
     }
-    let added: Bar[];
+    let renewal: Renewal;
     try {
-      if (isAdjusted && instrument.type !== 'index' && (await hasGoneEx(instrument, newest))) {
-        const bars = keepFinalBars(await fetchDays(known, { instrument, isAdjusted }), known);
-        if (bars.length > 0) {
-          await store.replace(key, { bars, checkedAt, source: known });
-          complete.delete(name);
-          return;
-        }
-      }
-      added = await fetchDays(known, { instrument, isAdjusted }, newest + DAY);
+      renewal =
+        store === savedStore && isAdjusted && instrument.type !== 'index'
+          ? await renewSaved(key, state, instrument)
+          : await renewOther(state, { instrument, isAdjusted });
     } catch (error) {
       if (error instanceof SourceRefusal) {
         throw error;
@@ -257,7 +355,13 @@ const updateStore = async (
       restUntil.set(name, Date.now() + FAILURE_REST);
       return;
     }
-    await store.append(key, { bars: keepFinalBars(added, known), checkedAt, source: known });
+    const series = { bars: renewal.bars, checkedAt, source: known };
+    if (renewal.isWhole) {
+      await store.replace(key, series);
+      complete.delete(name);
+    } else {
+      await store.append(key, series);
+    }
     return;
   }
   const { bars, source } = await fetchFromBest(sources, { instrument, isAdjusted });
@@ -332,6 +436,7 @@ export const loadDailyBars = ({
     const state = await store.readState(key);
     return {
       bars,
+      isAwaitingAdjustment: (store === savedStore && isAwaitingAdjustment(key)) || undefined,
       isStandIn: reason !== undefined,
       reason,
       source: state?.source ?? sources[0],

@@ -99,7 +99,7 @@ export const isSeriesCurrent = (
 };
 
 /** Prices are rounded to a hundredth, the smallest step there is. */
-const isSamePrice = (a: number, b: number): boolean => Math.abs(a - b) < 0.005;
+export const isSamePrice = (a: number, b: number): boolean => Math.abs(a - b) < 0.005;
 
 /**
  * The newest bar of a chart of a Taiwan stock that is live, by the day or longer, with the prices of

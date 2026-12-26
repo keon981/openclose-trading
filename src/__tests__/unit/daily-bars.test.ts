@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import type { SeriesState } from '../../market/daily-series.ts';
+import type { ExDay } from '../../market/ex-dates.ts';
 import type { Bar, Instrument } from '../../market/types.ts';
 import type { BarRange, NewBars, SeriesKey } from '../../server/saved-bars.ts';
 
@@ -56,8 +57,10 @@ const fetchYahooBars = vi.hoisted(() => vi.fn<() => Promise<Bar[]>>());
 vi.mock('../../market/taiwan-prices.ts', () => ({ fetchTaiwanPrices }));
 vi.mock('../../market/yahoo.ts', () => ({ createYahooClient: () => ({}), fetchYahooBars }));
 
-const fetchExDates = vi.hoisted(() => vi.fn<() => Promise<Map<string, string[]>>>());
-vi.mock('../../market/ex-dates.ts', () => ({ fetchExDates }));
+const fetchExDays = vi.hoisted(() =>
+  vi.fn<(exchange: string, range: { from: string; to: string }) => Promise<Map<string, ExDay[]>>>(),
+);
+vi.mock('../../market/ex-dates.ts', () => ({ fetchExDays }));
 
 const env = vi.hoisted((): Record<string, string> => ({}));
 vi.mock('void/env', () => ({ env }));
@@ -111,7 +114,7 @@ beforeEach(() => {
   saved.clear();
   fetchTaiwanPrices.mockReset().mockResolvedValue(FINMIND_BARS);
   fetchYahooBars.mockReset().mockResolvedValue(YAHOO_BARS);
-  fetchExDates.mockReset().mockResolvedValue(new Map());
+  fetchExDays.mockReset().mockResolvedValue(new Map());
 });
 
 describe('loadDailyBars', () => {
@@ -247,6 +250,9 @@ describe('loadDailyBars of a broker', () => {
 });
 
 describe('loadDailyBars after an ex-dividend day', () => {
+  const toDate = (daysAgo: number): string =>
+    new Date(TODAY - daysAgo * DAY).toISOString().slice(0, 10);
+
   // Each stock starts from another day, as the answers of the exchange are kept by range.
   const save = (id: string, daysAgo: number, isAdjusted = true) => {
     listed.add(id);
@@ -255,24 +261,39 @@ describe('loadDailyBars after an ex-dividend day', () => {
     return bars;
   };
 
-  it('should get the whole series again, from the source it came from', async () => {
+  /** The stock closed at `closeBefore` on the day before. */
+  const goEx = (id: string, daysAgo: number, closeBefore: number | null = 25) =>
+    fetchExDays.mockResolvedValue(new Map([[id, [{ closeBefore, date: toDate(daysAgo) }]]]));
+
+  /** Loads as if the wait between two questions to a source were over. */
+  const loadLater = (id: string) => {
+    const known = saved.get(`${id}|true`)!;
+    saved.set(`${id}|true`, { ...known, checkedAt: 0 });
+    return load(id, true);
+  };
+
+  it('should get the whole series again once the older prices have come down', async () => {
     save('30', 15);
-    fetchExDates.mockResolvedValue(new Map([['30', ['2026-01-01']]]));
-    expect((await load('30', true)).bars).toEqual(FINMIND_BARS);
-    expect(saved.get('30|true')).toMatchObject({ bars: FINMIND_BARS, source: 'finmind' });
+    goEx('30', 14);
+    const bars = [toBar(20, 20), toBar(15, 24), toBar(14, 24)];
+    fetchTaiwanPrices.mockResolvedValue(bars);
+    expect((await load('30', true)).bars).toEqual(bars);
+    expect(saved.get('30|true')).toMatchObject({ bars, source: 'finmind' });
+    expect(fetchTaiwanPrices.mock.calls).toEqual([['30', { from: undefined, isAdjusted: true }]]);
   });
 
   it('should only add the new days when it was another stock', async () => {
     const old = save('31', 16);
     fetchTaiwanPrices.mockResolvedValue(FINMIND_BARS.slice(2));
-    fetchExDates.mockResolvedValue(new Map([['30', ['2026-01-01']]]));
+    goEx('30', 15);
     expect((await load('31', true)).bars).toEqual([...old, FINMIND_BARS[2]]);
+    expect(fetchTaiwanPrices).toHaveBeenCalledWith('31', { from: toDate(15), isAdjusted: true });
   });
 
   it('should add nothing while the exchange cannot tell', async () => {
     const old = save('32', 17);
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    fetchExDates.mockRejectedValue(new Error('down'));
+    fetchExDays.mockRejectedValue(new Error('down'));
     expect((await load('32', true)).bars).toEqual(old);
     expect(fetchTaiwanPrices).not.toHaveBeenCalled();
   });
@@ -280,7 +301,126 @@ describe('loadDailyBars after an ex-dividend day', () => {
   it('should not ask the exchange about prices that are not adjusted', async () => {
     save('33', 18, false);
     await load('33');
-    expect(fetchExDates).not.toHaveBeenCalled();
+    expect(fetchExDays).not.toHaveBeenCalled();
+  });
+
+  it('should stop after three answers with the older prices as they were, until got again', async () => {
+    const old = save('34', 19);
+    goEx('34', 18);
+    const late = [...old, toBar(18, 24)];
+    // Less than half a hundredth is rounding.
+    late[1] = { ...late[1], close: 25.004 };
+    fetchTaiwanPrices.mockResolvedValue(late);
+    for (const isAwaitingAdjustment of [undefined, undefined, true, true]) {
+      expect(await loadLater('34')).toEqual({
+        bars: old,
+        isAwaitingAdjustment,
+        isStandIn: false,
+        source: 'finmind',
+      });
+    }
+    expect(fetchTaiwanPrices).toHaveBeenCalledTimes(3);
+    // Between two questions it says so too.
+    expect((await load('34', true)).isAwaitingAdjustment).toBe(true);
+
+    env.FINMIND_TOKEN = 'paid';
+    await refetchDailyBars(createStock('34'), true);
+    expect(await load('34', true)).toEqual({ bars: late, isStandIn: false, source: 'finmind' });
+  });
+
+  it('should not count the answers from before the day itself is out', async () => {
+    const old = save('35', 21);
+    goEx('35', 20);
+    fetchTaiwanPrices.mockResolvedValue(old);
+    for (let count = 0; count < 5; count += 1) {
+      const { bars, isAwaitingAdjustment } = await loadLater('35');
+      expect(bars).toEqual(old);
+      expect(isAwaitingAdjustment).toBeUndefined();
+    }
+    const bars = [toBar(26, 20), toBar(21, 24), toBar(20, 24)];
+    fetchTaiwanPrices.mockResolvedValue(bars);
+    expect((await loadLater('35')).bars).toEqual(bars);
+  });
+
+  it('should catch a day that the exchange listed after its bar was saved', async () => {
+    const old = save('36', 22);
+    fetchTaiwanPrices.mockResolvedValue([]);
+    expect((await load('36', true)).bars).toEqual(old);
+    expect(fetchExDays).toHaveBeenLastCalledWith('twse', {
+      from: toDate(27),
+      to: expect.any(String),
+    });
+
+    goEx('36', 22, 21);
+    const bars = [toBar(27, 20), toBar(22, 25), toBar(21, 26)];
+    fetchTaiwanPrices.mockResolvedValue(bars);
+    expect((await loadLater('36')).bars).toEqual(bars);
+    // From here on the older prices are right: new days are added, and nothing is counted.
+    const added = toBar(20, 27);
+    fetchTaiwanPrices.mockResolvedValue([...bars, added]);
+    expect(await loadLater('36')).toEqual({
+      bars: [...bars, added],
+      isStandIn: false,
+      source: 'finmind',
+    });
+  });
+
+  it('should add nothing to a day listed late that the source has not worked in', async () => {
+    listed.add('60');
+    const old = [toBar(30, 21), toBar(29, 25), toBar(28, 24)];
+    saved.set('60|true', { bars: old, checkedAt: 0, source: 'finmind' });
+    goEx('60', 28);
+    fetchTaiwanPrices.mockResolvedValue([...old, toBar(27, 26), toBar(26, 27)]);
+    for (const isAwaitingAdjustment of [undefined, undefined, true, true]) {
+      const answer = await loadLater('60');
+      expect(answer.bars).toEqual(old);
+      expect(answer.isAwaitingAdjustment).toBe(isAwaitingAdjustment);
+    }
+    expect(fetchTaiwanPrices).toHaveBeenCalledTimes(3);
+  });
+
+  it('should add the days after one that the source has worked in', async () => {
+    listed.add('61');
+    const old = [toBar(31, 20), toBar(30, 24), toBar(29, 24)];
+    saved.set('61|true', { bars: old, checkedAt: 0, source: 'finmind' });
+    goEx('61', 29);
+    const all = [...old, toBar(28, 26)];
+    fetchTaiwanPrices.mockResolvedValue(all);
+    expect(await load('61', true)).toEqual({ bars: all, isStandIn: false, source: 'finmind' });
+  });
+
+  it('should add the day itself to prices saved after the source had worked it in', async () => {
+    const old = save('62', 32);
+    goEx('62', 31, 26);
+    const all = [...old, toBar(31, 25)];
+    fetchTaiwanPrices.mockResolvedValue(all);
+    expect(await load('62', true)).toEqual({ bars: all, isStandIn: false, source: 'finmind' });
+  });
+
+  it('should take no other change for the dividend having been worked in', async () => {
+    const old = save('63', 33);
+    goEx('63', 32);
+    fetchTaiwanPrices.mockResolvedValue([toBar(38, 20), toBar(33, 25), toBar(32, 24)]);
+    expect((await load('63', true)).bars).toEqual(old);
+
+    save('64', 34);
+    goEx('64', 33, null);
+    fetchTaiwanPrices.mockResolvedValue([toBar(39, 20), toBar(34, 24), toBar(33, 24)]);
+    expect((await load('64', true)).bars).toEqual(
+      old.map((bar) => ({ ...bar, time: bar.time - DAY })),
+    );
+  });
+
+  it('should ask again when the exchange had nothing, and keep what it had', async () => {
+    save('37', 23);
+    save('38', 23);
+    save('39', 23);
+    fetchTaiwanPrices.mockResolvedValue([]);
+    await load('37', true);
+    goEx('99', 23);
+    await load('38', true);
+    await load('39', true);
+    expect(fetchExDays).toHaveBeenCalledTimes(2);
   });
 });
 

@@ -3,7 +3,12 @@ interface Entry<Value> {
   value: Value;
 }
 
-type Remember<Value> = (key: string, ttl: number, load: () => Promise<Value>) => Promise<Value>;
+type Remember<Value> = (
+  key: string,
+  /** One that depends on the answer keeps it for no time at all with 0. */
+  ttl: number | ((value: Value) => number),
+  load: () => Promise<Value>,
+) => Promise<Value>;
 
 /** Keeps up to `maxEntries` answers in memory, each for the time it is asked to. */
 export const createCache = <Value>(maxEntries: number): Remember<Value> => {
@@ -16,6 +21,10 @@ export const createCache = <Value>(maxEntries: number): Remember<Value> => {
     }
     const value = await load();
     const now = Date.now();
+    const lasts = typeof ttl === 'number' ? ttl : ttl(value);
+    if (lasts === 0) {
+      return value;
+    }
     for (const [stale, { expiresAt }] of entries) {
       if (expiresAt <= now) {
         entries.delete(stale);
@@ -25,7 +34,7 @@ export const createCache = <Value>(maxEntries: number): Remember<Value> => {
       const [oldest] = entries.keys();
       entries.delete(oldest);
     }
-    entries.set(key, { expiresAt: now + ttl, value });
+    entries.set(key, { expiresAt: now + lasts, value });
     return value;
   };
 };

@@ -57,6 +57,11 @@ export type BarSource = 'binance' | 'finmind' | 'fubon' | 'fugle' | 'yahoo';
 /** Bars with where they are from. */
 export interface SourcedBars {
   bars: Bar[];
+  /**
+   * Whether newer bars are left out as the source went on without lowering its older prices by what
+   * was paid out, and is no longer asked.
+   */
+  isAwaitingAdjustment?: boolean;
   /** Whether newer bars are missing because the source has no requests left. */
   isLimited?: boolean;
   /** Whether another source stands in for the usual one, which has no requests left for now. */

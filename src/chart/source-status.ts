@@ -24,7 +24,15 @@ const TELL_AGAIN = 10 * 60_000;
 export const addSourceStatus = (widget: ChartWidget, feed: MarketFeed, symbol: string): void => {
   const chart = widget.getChart();
   let market: Instrument['market'] | undefined;
-  let toldAt = 0;
+  /** When each thing was last told. */
+  const toldAt = new Map<string, number>();
+
+  const tell = (about: string, text: string): void => {
+    if (Date.now() - (toldAt.get(about) ?? 0) > TELL_AGAIN) {
+      toldAt.set(about, Date.now());
+      widget.toast(text);
+    }
+  };
 
   const refetch = async (button: HTMLButtonElement): Promise<void> => {
     const asked = chart.getSymbol();
@@ -66,10 +74,12 @@ export const addSourceStatus = (widget: ChartWidget, feed: MarketFeed, symbol: s
     }
     name?.setText(`來源：${SOURCE_NAMES[shown.source]}`);
     showButton();
-    if ((shown.isLimited || shown.isStandIn) && Date.now() - toldAt > TELL_AGAIN) {
-      toldAt = Date.now();
+    if (shown.isLimited || shown.isStandIn) {
       const reason = shown.reason ?? 'FinMind 已達額度上限';
-      widget.toast(`${reason}，${shown.isStandIn ? '暫時使用 Yahoo' : '先顯示已存的資料'}`);
+      tell('source', `${reason}，${shown.isStandIn ? '暫時使用 Yahoo' : '先顯示已存的資料'}`);
+    }
+    if (shown.isAwaitingAdjustment) {
+      tell(shown.symbol, '還原日 K 尚未完成重算，請按重新抓取或更換來源');
     }
   };
 
