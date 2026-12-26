@@ -249,6 +249,181 @@ describe('runBacktest', () => {
   });
 });
 
+describe('lots', () => {
+  const buy = (rules: Partial<AccountRules>): number[] =>
+    runBacktest(createBars(flat(100), flat(100)), follow({ 0: LONG }), {
+      ...RULES,
+      ...rules,
+    }).orders.map(({ quantity }) => quantity);
+
+  it('should round an entry down to whole lots', () => {
+    expect(buy({ size: { amount: 1_999, unit: 'cash' } })).toEqual([19.99]);
+    expect(buy({ lotSize: 1, size: { amount: 1_999, unit: 'cash' } })).toEqual([19]);
+    expect(buy({ lotSize: 10, size: { amount: 1_999, unit: 'cash' } })).toEqual([10]);
+  });
+
+  it('should not enter for less than one lot', () => {
+    expect(buy({ lotSize: 1000 })).toEqual([]);
+  });
+
+  it('should still close a position that it cannot turn round', () => {
+    const { orders, trades } = runBacktest(
+      createBars(flat(100), flat(100), flat(300), flat(300)),
+      follow({ 0: LONG, 1: SHORT }),
+      { ...RULES, lotSize: 10, size: { amount: 10, unit: 'percent' } },
+    );
+    // The short is decided on for 10 units, and the money for it is worked out at that close.
+    expect(orders.map(({ isEntry, quantity }) => [isEntry, quantity])).toEqual([
+      [true, 10],
+      [true, 20],
+    ]);
+    const small = runBacktest(
+      createBars(flat(100), flat(200), flat(200), flat(200)),
+      follow({ 0: LONG, 1: SHORT }),
+      { ...RULES, lotSize: 10, size: { amount: 1_000, unit: 'cash' } },
+    );
+    expect(small.orders.map(({ isEntry, quantity }) => [isEntry, quantity])).toEqual([
+      [true, 10],
+      [false, 10],
+    ]);
+    expect(trades).toHaveLength(2);
+    expect(small.trades).toHaveLength(1);
+  });
+});
+
+describe('margin', () => {
+  const percent = (initial: number, maintenance: number): AccountRules['margin'] => ({
+    initial: { kind: 'percent', percent: initial },
+    maintenance: { kind: 'percent', percent: maintenance },
+  });
+  const FIXED: AccountRules['margin'] = {
+    initial: { amount: 1_000, kind: 'fixed' },
+    maintenance: { amount: 750, kind: 'fixed' },
+  };
+  const units = (amount: number): AccountRules['size'] => ({ amount, unit: 'units' });
+  const cash = (amount: number): AccountRules['size'] => ({ amount, unit: 'cash' });
+
+  it('should refuse units there is no margin for, and cut an amount of money to what there is', () => {
+    const buy = (margin: AccountRules['margin'], size: AccountRules['size'], feePercent = 0) =>
+      runBacktest(createBars(flat(100), flat(100)), follow({ 0: LONG }), {
+        ...RULES,
+        feePercent,
+        margin,
+        size,
+      }).orders.map(({ quantity }) => quantity);
+    expect(buy(FIXED, units(10))).toEqual([10]);
+    expect(buy(FIXED, units(11))).toEqual([]);
+    expect(buy(FIXED, cash(5_000))).toEqual([10]);
+    expect(buy(percent(50, 25), units(200))).toEqual([200]);
+    expect(buy(percent(50, 25), units(201))).toEqual([]);
+    expect(buy(percent(100, 75), cash(50_000))).toEqual([100]);
+    // The fee on the entry has to come out of the account as well.
+    expect(buy(percent(100, 75), units(100), 1)).toEqual([]);
+    expect(buy(percent(100, 75), cash(50_000), 1)[0]).toBeCloseTo(10_000 / 101, 10);
+    expect(buy(undefined, cash(50_000))).toEqual([500]);
+  });
+
+  it('should cut before it rounds', () => {
+    const { orders } = runBacktest(createBars(flat(100), flat(100)), follow({ 0: LONG }), {
+      ...RULES,
+      capital: 9_999,
+      lotSize: 1,
+      margin: FIXED,
+      size: cash(5_000),
+    });
+    expect(orders[0].quantity).toBe(9);
+  });
+
+  it.each([
+    ['long', LONG, percent(20, 10), [100, 100, 50, 60]],
+    ['short', SHORT, percent(20, 10), [100, 180, 100, 170]],
+    ['long', LONG, FIXED, [100, 100, 50, 60]],
+    ['short', SHORT, FIXED, [100, 180, 100, 170]],
+  ] as const)(
+    'should close a %s where the account falls to its margin, costs and all',
+    (side, enter, margin, bar) => {
+      const quantity = margin === FIXED ? 9 : 30;
+      const { equity, marginCalls, trades } = runBacktest(
+        createBars(flat(100), flat(100), [...bar]),
+        follow({ 0: enter }),
+        {
+          ...RULES,
+          feePercent: 0.1,
+          margin,
+          pointValue: 10,
+          size: units(quantity),
+          taxPercent: 0.3,
+        },
+      );
+      const price = trades[0].exit?.price ?? 0;
+      expect(trades[0]).toMatchObject({ exit: { bar: 2, note: '保證金不足強平' }, side });
+      expect(marginCalls).toBe(1);
+      // Ten dollars a point, and 10% of that to keep.
+      const left = margin === FIXED ? 750 * quantity : price * quantity;
+      expect(equity.at(-1)?.equity).toBeCloseTo(left, 6);
+    },
+  );
+
+  it('should never call a purchase that is paid for in full', () => {
+    const bars = createBars(flat(100), flat(100), [100, 100, 1, 1], [1, 1000, 1, 1000]);
+    const all = { ...RULES, feePercent: 0.1, size: units(99) };
+    for (const maintenance of [0, 75, 99.95, 100]) {
+      const margin = percent(100, maintenance);
+      const { marginCalls, trades } = runBacktest(bars, follow({ 0: LONG }), { ...all, margin });
+      expect([marginCalls, trades[0].exit]).toEqual([0, null]);
+    }
+    // With money to spare as well, where the price it is worked out at would be above nothing.
+    const small = { ...all, margin: percent(100, 100), size: units(10) };
+    expect(runBacktest(bars, follow({ 0: LONG }), small)).toMatchObject({ marginCalls: 0 });
+  });
+
+  it('should give way to a stop that is met first, and come before one that is not', () => {
+    const bars = createBars(flat(100), flat(100), [100, 100, 60, 60]);
+    const run = (stop: number) =>
+      runBacktest(
+        bars,
+        follow({ 0: LONG, 1: { stopLoss: { note: 'SL', price: stop } } }),
+        // The account falls to 10% of the trade at (100 - 10,000 / 400) / 0.9, about 83.33.
+        { ...RULES, margin: percent(25, 10), size: units(400) },
+      );
+    expect(run(90)).toMatchObject({
+      marginCalls: 0,
+      trades: [{ exit: { note: 'SL', price: 90 } }],
+    });
+    const called = run(80);
+    expect(called.marginCalls).toBe(1);
+    expect(called.trades[0].exit?.price).toBeCloseTo(75 / 0.9, 10);
+  });
+
+  it('should close at the open when the price jumps past the margin, slippage and all', () => {
+    const { marginCalls, trades } = runBacktest(
+      createBars(flat(100), flat(100), flat(80)),
+      follow({ 0: LONG }),
+      { ...RULES, getSlippage: () => 1, margin: percent(25, 10), size: units(390) },
+    );
+    expect(marginCalls).toBe(1);
+    expect(trades[0].exit).toMatchObject({ note: '保證金不足強平', price: 79 });
+  });
+
+  it('should turn round on what closing leaves', () => {
+    const run = (price: number) =>
+      runBacktest(
+        createBars(flat(1_000), flat(1_000), flat(price)),
+        follow({ 0: LONG, 1: SHORT }),
+        { ...RULES, lotSize: 1, margin: FIXED, size: { amount: 60, unit: 'percent' } },
+      );
+    // 6 units long. At 700 they leave 8,200, enough for the 6 short; at 0.5 they leave 4,003.
+    expect(run(700).trades.map(({ quantity }) => quantity)).toEqual([6, 6]);
+    expect(run(0.5).trades.map(({ quantity }) => quantity)).toEqual([6, 4]);
+    expect(run(0.5).orders[1].quantity).toBe(10);
+  });
+
+  it('should count no calls without margin', () => {
+    const { marginCalls } = runBacktest(createBars(flat(1)), follow({}), RULES);
+    expect(marginCalls).toBe(0);
+  });
+});
+
 describe('summarizeTrades', () => {
   const bars = createBars(
     flat(100),

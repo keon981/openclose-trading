@@ -105,7 +105,7 @@ function SummaryTable({
 }: {
   result: StrategyResult;
 }) {
-  const { maxDrawdown, maxDrawdownPercent, trades } = backtest;
+  const { marginCalls = 0, maxDrawdown, maxDrawdownPercent, trades } = backtest;
   const { buyAndHold, openProfit } = summarizeAccount(backtest, { capital, firstOpen, lastClose });
   const summaries = [
     summarizeTrades(trades),
@@ -153,6 +153,14 @@ function SummaryTable({
           <TableCell />
           <TableCell />
         </TableRow>
+        {marginCalls > 0 && (
+          <TableRow>
+            <TableCell>保證金追繳強平次數</TableCell>
+            <TableCell>{formatNumber(marginCalls)}</TableCell>
+            <TableCell />
+            <TableCell />
+          </TableRow>
+        )}
         <TableRow>
           <TableCell>買進持有（整段區間）</TableCell>
           <TableCell className={getTone(buyAndHold)}>{formatPercent(buyAndHold)}</TableCell>

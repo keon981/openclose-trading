@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vite-plus/test';
 import {
   adjustFuturesRollover,
+  FUTURES_PRODUCTS,
+  getFuturesMargin,
   getFuturesQuote,
   isBeforeOpening,
   isTaiwanFutures,
@@ -56,6 +58,21 @@ describe('TAIWAN_FUTURES', () => {
     expect(new Set(TAIWAN_FUTURES.map((item) => readFuturesSource(item).product))).toEqual(
       new Set(['MTX', 'TE', 'TF', 'TMF', 'TX']),
     );
+  });
+});
+
+describe('getFuturesMargin', () => {
+  it('should be the same for a product with and without its night', () => {
+    expect(getFuturesMargin('TXF1!')).toEqual({ initial: 701_000, maintenance: 538_000 });
+    expect(getFuturesMargin('TXFD1!')).toEqual(getFuturesMargin('TXF1!'));
+    expect(getFuturesMargin('TMF1!')).toEqual({ initial: 35_050, maintenance: 26_900 });
+    expect(getFuturesMargin('2330')).toBeUndefined();
+  });
+
+  it('should ask less to keep a contract than to open one', () => {
+    for (const { initialMargin, maintenanceMargin } of Object.values(FUTURES_PRODUCTS)) {
+      expect(maintenanceMargin).toBeLessThan(initialMargin);
+    }
   });
 });
 

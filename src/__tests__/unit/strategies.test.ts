@@ -225,6 +225,67 @@ describe('a classic strategy', () => {
     expect(run('ma-cross-strategy', HILL, CROSS, known).result?.note).toBeUndefined();
   });
 
+  it('should round entries by the market only when it is asked to', () => {
+    const buy = (orderRounding: string | undefined, symbol: IndicatorConfig['symbol']): number =>
+      run(
+        'ma-cross-strategy',
+        HILL,
+        {
+          ...CROSS,
+          tradeSize: '17,500',
+          tradeUnit: '金額',
+          ...(orderRounding && { orderRounding }),
+        },
+        symbol,
+      ).orders[0]?.quantity;
+    const stock = { currency: 'TWD', symbol: '2330', type: 'stock' };
+    const foreign = { currency: 'USD', symbol: 'AAPL', type: 'stock' };
+    const futures = { currency: 'TWD', pointValue: 50, symbol: 'MXF1!', type: 'futures' };
+    const crypto = { currency: 'USDT', symbol: 'BTCUSDT', type: 'crypto' };
+    const list = (rounding?: string) =>
+      [stock, foreign, futures, crypto].map((symbol) => buy(rounding, symbol));
+    // Decided on at a close of 12.
+    const exact = 17_500 / 12;
+    expect(list()).toEqual([exact, exact, 17_500 / (12 * 50), exact]);
+    expect(list('依市場（整股／整口）')).toEqual([1_458, 1_458, 29, exact]);
+    expect(list('台股整張（1,000 股）')).toEqual([1_000, 1_458, 29, exact]);
+  });
+
+  it('should ask for the margin set', () => {
+    const futures = { currency: 'TWD', pointValue: 50, symbol: 'MXF1!', type: 'futures' };
+    const stock = { currency: 'USD', pointValue: 1, symbol: 'AAPL', type: 'stock' };
+    const buy = (params: IndicatorConfig['params'], symbol = futures): number =>
+      run(
+        'ma-cross-strategy',
+        HILL,
+        { ...CROSS, costs: '不計', tradeSize: '9,000,000', tradeUnit: '金額', ...params },
+        symbol,
+      ).orders[0].quantity;
+    expect(buy({})).toBe(15_000);
+    // A million for contracts of 175,250 each, whatever the price.
+    expect(buy({ marginMode: '依市場預設' })).toBeCloseTo(1_000_000 / 175_250, 10);
+    expect(buy({ marginMode: '依市場預設' }, stock)).toBeCloseTo(1_000_000 / 14, 6);
+    const half = { marginMode: '自訂百分比 %', marginPercent: '50' };
+    expect(buy(half, stock)).toBeCloseTo(2_000_000 / 14, 6);
+  });
+
+  it('should never ask for more to keep a trade than to open it', () => {
+    const bars = makeBars([10, 10, 10, 10, 12, 14, 16, 18, 13, 13]);
+    const { result } = run('ma-cross-strategy', bars, {
+      ...CROSS,
+      maintenanceMarginPercent: '90',
+      marginMode: '自訂百分比 %',
+      marginPercent: '10',
+      tradeSize: '7,000,000',
+      tradeUnit: '金額',
+    });
+    // Opened at 14 on the sixth bar for eight times the account. To keep 90% would end it there.
+    expect(result?.backtest.trades[0]).toMatchObject({
+      entry: { bar: 5, price: 14 },
+      exit: { bar: 8, note: '保證金不足強平' },
+    });
+  });
+
   it('should trade by the account where a layout holds a unit of another name', () => {
     const old = run('ma-cross-strategy', HILL, { ...CROSS, tradeUnit: '權益 %' });
     expect(old.orders).toHaveLength(2);

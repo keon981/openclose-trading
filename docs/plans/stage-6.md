@@ -52,7 +52,7 @@ Stage 6 承接使用者於 2026-12-27 確認的「重要不緊急」分類，並
 | 6.2 | D2 進階：減資、面額變更、ETF 分割自動重抓 | 6.1 | claude | grok + gemini | 已完成 |
 | 6.3 | D4 冷門股無一般交易成交日日曆語意 | 6.1 | claude | grok + gemini | 已完成 |
 | 6.4 | D10 期貨近月連續換月價差調整（`B-ADJ`） | 無 | claude | grok + gemini | 已完成 |
-| 6.5 | D7 進階：整股／整口約束與保證金追繳引擎 | 6.1 | claude | grok + gemini | 待指派 |
+| 6.5 | D7 進階：整股／整口約束與保證金追繳引擎 | 6.1 | claude | grok + gemini | 已完成 |
 
 同一切片的 `code` 作者不得同時擔任唯一 `review`。
 
@@ -149,10 +149,10 @@ Stage 6 承接使用者於 2026-12-27 確認的「重要不緊急」分類，並
 
 對應測試：`src/__tests__/unit/backtest.test.ts`、`strategies.test.ts`、`strategy-status.test.ts`、`taiwan-futures.test.ts`。
 
-- [ ] **6.5.1** 下單數量取整（`orderRounding`）
+- [x] **6.5.1** 下單數量取整（`orderRounding`）
   - 於 `describeProperties` 新增 `orderRounding`：`'不限制（允許小數）'`（預設，完全相容 Stage 5）、`'依市場（整股／整口）'`（台美股／ETF 整股 `floor`、期貨整口 `floor`、加密貨幣維持小數）、`'台股整張（1,000 股）'`。
   - 取整後 `quantity <= 0` 則跳過本次進場。
-- [ ] **6.5.2** 保證金與維持率追繳引擎（`marginMode`、`marginPercent`、`maintenanceMarginPercent`）
+- [x] **6.5.2** 保證金與維持率追繳引擎（`marginMode`、`marginPercent`、`maintenanceMarginPercent`）
   - `src/market/taiwan-futures.ts`：為 5 種台指期商品補上期交所參考原始／維持保證金（每口金額）。
   - `describeProperties` 新增 `marginMode`（`'關閉'` 預設、`'依市場預設'`、`'自訂百分比 %'`）、`marginPercent`（預設 `'100'`）、`maintenanceMarginPercent`（預設 `'75'`，不超過原始保證金 %）。
   - `src/market/backtest.ts`：`AccountRules` 擴充選用 `lotSize` 與 `margin`（支援 `fixed` 每口金額與 `percent` 合約價值百分比）。實作開倉保證金檢查（反手開倉須先結算舊倉再檢查新倉保證金與取整）與盤中維持率強平（`marginCallPrice` 計入交易成本，走既有 `getPath`＋滑價，`note: '保證金不足強平'`，累計 `Backtest.marginCalls`）。

@@ -18,13 +18,15 @@ import {
   runBacktest,
   type AccountRules,
   type Decision,
+  type MarginRule,
   type Order,
   type Position,
   type Strategy,
 } from '../market/backtest.ts';
 import { paysDividends } from '../market/dividends.ts';
 import { getTradingCosts } from '../market/trading-costs.ts';
-import type { InstrumentType } from '../market/types.ts';
+import { getFuturesMargin } from '../market/taiwan-futures.ts';
+import { isTaiwanSecurityType, type InstrumentType } from '../market/types.ts';
 import type { BacktestStore, StrategyResult } from './backtest-store.ts';
 import type { ChartContext } from './chart-context.ts';
 import { getPriceStep } from './market-rules.ts';
@@ -90,6 +92,15 @@ const SIZE_UNITS = {
   數量: 'units',
 } as const;
 const UNKNOWN_WORTH = '合約乘數不明，每點以 1 計';
+const ROUNDINGS = {
+  lot: '台股整張（1,000 股）',
+  none: '不限制（允許小數）',
+  unit: '依市場（整股／整口）',
+};
+const TAIWAN_LOT = 1000;
+const MARGINS = { custom: '自訂百分比 %', market: '依市場預設', none: '關閉' };
+const FULL_MARGIN = '100';
+const MAINTENANCE_MARGIN = '75';
 const COSTS = { custom: '自訂', market: '依市場', none: '不計' };
 
 interface PropertyDefaults {
@@ -121,6 +132,22 @@ export const describeProperties = ({
     capital: { default: capital, kind: 'text', label: '初始資金' },
     tradeSize: { default: '15', kind: 'text', label: '每次下單' },
     tradeUnit: { default: '當前資金水位 %', label: '下單單位', options: Object.keys(SIZE_UNITS) },
+    orderRounding: {
+      default: ROUNDINGS.none,
+      label: '數量取整',
+      options: [ROUNDINGS.none, ROUNDINGS.unit, ROUNDINGS.lot],
+    },
+    marginMode: {
+      default: MARGINS.none,
+      label: '保證金',
+      options: [MARGINS.none, MARGINS.market, MARGINS.custom],
+    },
+    marginPercent: { default: FULL_MARGIN, kind: 'text', label: '自訂：原始保證金 %' },
+    maintenanceMarginPercent: {
+      default: MAINTENANCE_MARGIN,
+      kind: 'text',
+      label: '自訂：維持保證金 %（不超過原始）',
+    },
     costs: { default: costs, label: '交易成本', options: Object.values(COSTS) },
     feePercent: { default: feePercent, kind: 'text', label: '手續費 %（自訂與期貨，買賣都收）' },
     taxPercent: { default: '0', kind: 'text', label: '自訂：交易稅 %（賣出收，台指期買賣都收）' },
@@ -162,10 +189,45 @@ export const protect = (
   };
 };
 
-const readRules = (
-  { capital, costs, feePercent, slippage, taxPercent, tradeSize, tradeUnit }: Properties,
+/** The least that can be traded of a symbol, unless fractions are allowed. */
+const readLotSize = (
+  { orderRounding }: Properties,
   symbol: IndicatorConfig['symbol'],
-): AccountRules => {
+): number | undefined => {
+  const isRounded = orderRounding === ROUNDINGS.unit || orderRounding === ROUNDINGS.lot;
+  if (!isRounded || symbol?.type === 'crypto') {
+    return undefined;
+  }
+  const isTaiwanSecurity = symbol?.currency === 'TWD' && isTaiwanSecurityType(symbol.type);
+  return orderRounding === ROUNDINGS.lot && isTaiwanSecurity ? TAIWAN_LOT : 1;
+};
+
+/** The market sets its margins on Taiwan's futures alone here. The rest is paid for in full. */
+const readMargin = (
+  { maintenanceMarginPercent, marginMode, marginPercent }: Properties,
+  symbol: IndicatorConfig['symbol'],
+): AccountRules['margin'] => {
+  const toPercents = (initial: number, maintenance: number) => ({
+    initial: { kind: 'percent', percent: initial } satisfies MarginRule,
+    maintenance: { kind: 'percent', percent: Math.min(initial, maintenance) } satisfies MarginRule,
+  });
+  if (marginMode === MARGINS.custom) {
+    return toPercents(readAmount(marginPercent), readAmount(maintenanceMarginPercent));
+  }
+  if (marginMode !== MARGINS.market) {
+    return undefined;
+  }
+  const futures = getFuturesMargin(symbol?.symbol ?? '');
+  return futures
+    ? {
+        initial: { amount: futures.initial, kind: 'fixed' },
+        maintenance: { amount: futures.maintenance, kind: 'fixed' },
+      }
+    : toPercents(readAmount(FULL_MARGIN), readAmount(MAINTENANCE_MARGIN));
+};
+
+const readRules = (properties: Properties, symbol: IndicatorConfig['symbol']): AccountRules => {
+  const { capital, costs, feePercent, slippage, taxPercent, tradeSize, tradeUnit } = properties;
   const usual = getTradingCosts(symbol ?? {});
   const fee = readAmount(feePercent);
   const custom = { feePercent: fee, taxPercent: readAmount(taxPercent) };
@@ -179,6 +241,8 @@ const readRules = (
     isBuyTaxed: usual.isBuyTaxed,
     capital: readAmount(capital),
     getSlippage: (price) => (steps > 0 ? steps * getPriceStep(symbol, price) : 0),
+    lotSize: readLotSize(properties, symbol),
+    margin: readMargin(properties, symbol),
     pointValue: symbol?.pointValue ?? 1,
     size: {
       amount: readAmount(tradeSize),

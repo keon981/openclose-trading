@@ -4,6 +4,10 @@ import type { Bar, Instrument, QuoteSnapshot } from './types.ts';
 interface FuturesProductRules {
   /** The date its prices are read from. */
   from: string;
+  /** What one contract takes to open, in dollars. */
+  initialMargin: number;
+  /** What the account must keep for one contract, in dollars. */
+  maintenanceMargin: number;
   minTick: number;
   name: string;
   /** What one point is worth, in dollars. */
@@ -12,13 +16,57 @@ interface FuturesProductRules {
   symbol: string;
 }
 
-/** Taiwan's index futures by the code the exchange reports them under. */
+/**
+ * Taiwan's index futures by the code the exchange reports them under. The margins are those of
+ * https://www.taifex.com.tw/cht/5/indexMarging, updated on 2026-08-12 and read on 2026-12-27. The
+ * exchange changes them from time to time, and a backtest takes these for all of its years.
+ */
 export const FUTURES_PRODUCTS = {
-  TX: { from: '2010-01-01', minTick: 1, name: '台指期', pointValue: 200, symbol: 'TXF' },
-  MTX: { from: '2010-01-01', minTick: 1, name: '小台指', pointValue: 50, symbol: 'MXF' },
-  TMF: { from: '2024-07-29', minTick: 1, name: '微台指', pointValue: 10, symbol: 'TMF' },
-  TE: { from: '2010-01-01', minTick: 0.05, name: '電子期', pointValue: 4000, symbol: 'EXF' },
-  TF: { from: '2010-01-01', minTick: 0.2, name: '金融期', pointValue: 1000, symbol: 'FXF' },
+  TX: {
+    from: '2010-01-01',
+    initialMargin: 701_000,
+    maintenanceMargin: 538_000,
+    minTick: 1,
+    name: '台指期',
+    pointValue: 200,
+    symbol: 'TXF',
+  },
+  MTX: {
+    from: '2010-01-01',
+    initialMargin: 175_250,
+    maintenanceMargin: 134_500,
+    minTick: 1,
+    name: '小台指',
+    pointValue: 50,
+    symbol: 'MXF',
+  },
+  TMF: {
+    from: '2024-07-29',
+    initialMargin: 35_050,
+    maintenanceMargin: 26_900,
+    minTick: 1,
+    name: '微台指',
+    pointValue: 10,
+    symbol: 'TMF',
+  },
+  TE: {
+    from: '2010-01-01',
+    initialMargin: 978_000,
+    maintenanceMargin: 750_000,
+    minTick: 0.05,
+    name: '電子期',
+    pointValue: 4000,
+    symbol: 'EXF',
+  },
+  TF: {
+    from: '2010-01-01',
+    initialMargin: 158_000,
+    maintenanceMargin: 122_000,
+    minTick: 0.2,
+    name: '金融期',
+    pointValue: 1000,
+    symbol: 'FXF',
+  },
 } satisfies Record<string, FuturesProductRules>;
 
 export type FuturesProduct = keyof typeof FUTURES_PRODUCTS;
@@ -81,10 +129,23 @@ export const TAIWAN_FUTURES: Instrument[] = FUTURES_PRODUCT_CODES.flatMap((produ
   ];
 });
 
-const FUTURES_IDS = new Set(TAIWAN_FUTURES.map(({ id }) => id));
+const FUTURES_BY_ID = new Map(TAIWAN_FUTURES.map((instrument) => [instrument.id, instrument]));
 
 /** Whether a symbol goes from one contract to the next on Taiwan's futures exchange. */
-export const isTaiwanFutures = (symbol: string): boolean => FUTURES_IDS.has(symbol);
+export const isTaiwanFutures = (symbol: string): boolean => FUTURES_BY_ID.has(symbol);
+
+/** The margins of one contract, in dollars. Undefined for what is not one of Taiwan's futures. */
+export const getFuturesMargin = (
+  symbol: string,
+): { initial: number; maintenance: number } | undefined => {
+  const instrument = FUTURES_BY_ID.get(symbol);
+  if (!instrument) {
+    return undefined;
+  }
+  const { initialMargin, maintenanceMargin } =
+    FUTURES_PRODUCTS[readFuturesSource(instrument).product];
+  return { initial: initialMargin, maintenance: maintenanceMargin };
+};
 
 /**
  * How much more the `next` contract was worth than `last` at the end of the same day; 0 when one of

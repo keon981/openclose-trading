@@ -33,6 +33,9 @@ export interface Decision {
 
 export type Strategy = (index: number, position: Position | null) => Decision | undefined;
 
+/** Money for one unit, or percent of what the units are worth. */
+export type MarginRule = { amount: number; kind: 'fixed' } | { kind: 'percent'; percent: number };
+
 export interface AccountRules {
   capital: number;
   /** Paid on every order, in percent of its value. */
@@ -41,6 +44,10 @@ export interface AccountRules {
   getSlippage: (price: number) => number;
   /** Whether purchases are taxed as sales are. */
   isBuyTaxed?: boolean;
+  /** Entries are for whole multiples of it, rounded down. Without one they may be for a fraction. */
+  lotSize?: number;
+  /** What the account needs to open a trade and to keep it open. Without it nothing is checked. */
+  margin?: { initial: MarginRule; maintenance: MarginRule };
   /** What a move of one in price is worth for one unit. */
   pointValue: number;
   /** What an entry is for: percent of the capital, money, percent of the account by then, or units. */
@@ -91,6 +98,8 @@ export interface EquityPoint {
 export interface Backtest {
   /** The account at the close of each bar. */
   equity: EquityPoint[];
+  /** How many trades were closed for want of margin. `runBacktest` always counts them. */
+  marginCalls?: number;
   maxDrawdown: number;
   /** Of the most the account had been worth by then. */
   maxDrawdownPercent: number;
@@ -106,6 +115,7 @@ interface Waiting {
   trade: Trade | null;
 }
 
+const MARGIN_CALL_NOTE = '保證金不足強平';
 const RUIN_NOTE = '資金歸零';
 
 const getSign = (side: Side): 1 | -1 => (side === 'long' ? 1 : -1);
@@ -139,6 +149,7 @@ class Broker {
   readonly equity: EquityPoint[] = [];
   readonly orders: Order[] = [];
   readonly trades: Trade[] = [];
+  marginCalls = 0;
   maxDrawdown = 0;
   maxDrawdownPercent = 0;
   open: Trade | null = null;
@@ -198,13 +209,13 @@ class Broker {
       if (this.open) {
         this.close(this.open, opening);
       }
-      // The trade just closed may have used up the account.
-      const isEntry = this.account > 0 && opening.price > 0;
+      const entered = this.fitQuantity(quantity, opening.price, isBuy);
+      const isEntry = entered > 0;
       if (isEntry || turned > 0) {
-        this.record(opening, { isBuy, isEntry, quantity: (isEntry ? quantity : 0) + turned });
+        this.record(opening, { isBuy, isEntry, quantity: entered + turned });
       }
       if (isEntry) {
-        this.enter(opening, quantity, enter.side);
+        this.enter(opening, entered, enter.side);
       }
     }
   }
@@ -215,12 +226,14 @@ class Broker {
     path: number[],
     leg: Omit<Leg, 'note' | 'price'>,
   ): void {
-    const ruin = this.getRuin(trade);
-    const isStoppedFirst = stopLoss && (stopLoss.price - ruin.price) * getSign(trade.side) > 0;
-    const fill = findProtectiveFill(path, trade.side, {
-      stopLoss: isStoppedFirst ? stopLoss : ruin,
-      takeProfit,
-    });
+    const marginCall = this.getMarginCall(trade);
+    // Whichever the price would meet first.
+    const stop = [marginCall, stopLoss].reduce<ProtectiveOrder>(
+      (first, order) =>
+        order && (order.price - first.price) * getSign(trade.side) > 0 ? order : first,
+      this.getRuin(trade),
+    );
+    const fill = findProtectiveFill(path, trade.side, { stopLoss: stop, takeProfit });
     if (!fill) {
       return;
     }
@@ -230,6 +243,9 @@ class Broker {
     const { quantity, side } = trade;
     this.record(closing, { isBuy: side === 'short', isEntry: false, quantity });
     this.close(trade, closing);
+    if (fill.isStop && stop === marginCall) {
+      this.marginCalls += 1;
+    }
   }
 
   /** Takes the prices a trade went through into its extremes and the account's drawdown. */
@@ -246,6 +262,29 @@ class Broker {
     const value = trade.entry.price * trade.quantity * this.rules.pointValue;
     trade.profit = this.getMove(trade, price) - trade.costs;
     trade.profitPercent = (trade.profit / value) * 100;
+  }
+
+  /**
+   * How much of an entry the account can open at `price`, in whole lots. A number of units it has no
+   * margin for is not opened at all; one worked out from money is cut to what there is margin for.
+   */
+  private fitQuantity(quantity: number, price: number, isBuy: boolean): number {
+    // The trade just closed may have used up the account.
+    if (this.account <= 0 || price <= 0) {
+      return 0;
+    }
+    const { lotSize, margin, pointValue, size } = this.rules;
+    let fitted = quantity;
+    if (margin) {
+      const { initial } = margin;
+      const needed =
+        initial.kind === 'fixed' ? initial.amount : (price * pointValue * initial.percent) / 100;
+      const most = this.account / (needed + this.getCosts(price, 1, isBuy));
+      if (quantity > most) {
+        fitted = size.unit === 'units' ? 0 : most;
+      }
+    }
+    return lotSize ? Math.floor(fitted / lotSize) * lotSize : fitted;
   }
 
   private enter(entry: Leg, quantity: number, side: Side): void {
@@ -282,11 +321,45 @@ class Broker {
   }
 
   /** Where a trade has used up the account, and is closed whatever the strategy says. */
-  private getRuin({ costs, entry, quantity, side }: Trade): ProtectiveOrder {
-    const room = (this.account - costs) / (quantity * this.rules.pointValue);
-    const rate = this.getCosts(1, 1, side === 'short') / this.rules.pointValue;
+  private getRuin(trade: Trade): ProtectiveOrder {
+    return { note: RUIN_NOTE, price: this.findPriceLeaving(trade, 0, 0) };
+  }
+
+  /** Where a trade leaves less than it has to keep. None for one that is paid for in full. */
+  private getMarginCall(trade: Trade): ProtectiveOrder | undefined {
+    const maintenance = this.rules.margin?.maintenance;
+    if (!maintenance) {
+      return undefined;
+    }
+    const [money, share] =
+      maintenance.kind === 'fixed'
+        ? [maintenance.amount * trade.quantity, 0]
+        : [0, maintenance.percent / 100];
+    // There is no such price for a purchase that is to keep all it is worth.
+    if (trade.side === 'long' && this.getExitRate(trade.side) + share >= 1) {
+      return undefined;
+    }
+    const price = this.findPriceLeaving(trade, money, share);
+    return price > 0 ? { note: MARGIN_CALL_NOTE, price } : undefined;
+  }
+
+  /**
+   * The price at which closing a trade leaves the account with `money` and `share` of what the trade
+   * is worth by then.
+   */
+  private findPriceLeaving(
+    { costs, entry, quantity, side }: Trade,
+    money: number,
+    share: number,
+  ): number {
+    const room = (this.account - costs - money) / (quantity * this.rules.pointValue);
     const sign = getSign(side);
-    return { note: RUIN_NOTE, price: (entry.price - room * sign) / (1 - rate * sign) };
+    return (entry.price - room * sign) / (1 - (this.getExitRate(side) + share) * sign);
+  }
+
+  /** What closing a trade costs, as a share of what it is worth by then. */
+  private getExitRate(side: Side): number {
+    return this.getCosts(1, 1, side === 'short') / this.rules.pointValue;
   }
 
   private getMove({ entry, quantity, side }: Trade, price: number): number {
@@ -345,6 +418,6 @@ export const runBacktest = (
   if (broker.open && last) {
     broker.setProfit(broker.open, last.close);
   }
-  const { equity, maxDrawdown, maxDrawdownPercent, orders, trades } = broker;
-  return { equity, maxDrawdown, maxDrawdownPercent, orders, trades };
+  const { equity, marginCalls, maxDrawdown, maxDrawdownPercent, orders, trades } = broker;
+  return { equity, marginCalls, maxDrawdown, maxDrawdownPercent, orders, trades };
 };
