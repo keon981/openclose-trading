@@ -1,9 +1,10 @@
-import { getTradingDate } from './sessions.ts';
+import { startOfPeriod } from './bars.ts';
+import { expectsPrices, getTradingDate } from './sessions.ts';
 import type { Bar, BarSource, Instrument, QuoteSnapshot } from './types.ts';
 
 export type DayQuote = Pick<
   QuoteSnapshot,
-  'high' | 'isMarketClosed' | 'last' | 'low' | 'open' | 'time' | 'volume'
+  'high' | 'last' | 'low' | 'open' | 'prevClose' | 'time' | 'volume'
 >;
 
 export interface SeriesState {
@@ -14,9 +15,13 @@ export interface SeriesState {
   source: BarSource;
 }
 
-interface QuotedDay {
-  instrument: Pick<Instrument, 'timeZone' | 'type'>;
-  quote: DayQuote | undefined;
+interface QuotedSeries {
+  instrument: Pick<Instrument, 'market' | 'sourceSymbol' | 'timeZone' | 'type'>;
+  isAdjusted: boolean;
+  /** The newest bar the source gave, without anything of a quote in it. */
+  newest: Bar;
+  source: BarSource;
+  unit: 'day' | 'month' | 'week';
 }
 
 const HOUR = 60 * 60_000;
@@ -93,13 +98,44 @@ export const isSeriesCurrent = (
     : now - checkedAt < UNPUBLISHED_RETRY;
 };
 
-/** Puts the bar of the quote's day after the last one, unless that day is there already. */
-export const addQuoteBar = (bars: Bar[], { instrument, quote }: QuotedDay): Bar[] => {
-  const last = bars.at(-1);
-  if (!last || !quote?.open || quote.high === null || quote.low === null) {
-    return bars;
+/** Prices are rounded to a hundredth, the smallest step there is. */
+const isSamePrice = (a: number, b: number): boolean => Math.abs(a - b) < 0.005;
+
+/**
+ * The newest bar of a chart of a Taiwan stock that is live, by the day or longer, with the prices of
+ * today in it. It is for showing alone. There is none unless the quote is of the session now running.
+ * Adjusted bars also have to end on the price that the quote measures its change from: they do not
+ * for as long as their source has not worked in what was paid out today.
+ */
+export const formLiveBar = (
+  { high, last: close, low, open, prevClose, time, volume }: DayQuote,
+  { instrument, isAdjusted, newest, source, unit }: QuotedSeries,
+  now = Date.now(),
+): Bar | undefined => {
+  const today = getTradingDate(now, instrument);
+  const isOfNow =
+    getTradingDate(time, instrument) === today &&
+    expectsPrices({ ...instrument, delayMinutes: 0 }, now);
+  if (!isOfNow || !open || high === null || low === null) {
+    return undefined;
   }
-  const time = getTradingDate(quote.time, instrument);
-  const { high, last: close, low, open, volume } = quote;
-  return time > last.time ? [...bars, { close, high, low, open, time, volume: volume ?? 0 }] : bars;
+  if (isAdjusted && (prevClose === null || !isSamePrice(prevClose, newest.close))) {
+    return undefined;
+  }
+  const day = { close, high, low, open, time: startOfPeriod(today, unit), volume: volume ?? 0 };
+  if (newest.time < day.time) {
+    return day;
+  }
+  if (newest.time > day.time || unit === 'day') {
+    return undefined;
+  }
+  // A broker's week or month ends with yesterday, while Yahoo's has some of today in it.
+  const added = source === 'yahoo' ? 0 : day.volume;
+  return {
+    ...newest,
+    close,
+    high: Math.max(newest.high, high),
+    low: Math.min(newest.low, low),
+    volume: newest.volume + added,
+  };
 };

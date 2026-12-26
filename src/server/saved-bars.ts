@@ -1,6 +1,6 @@
 import { and, db, desc, eq, lte, max } from 'void/db';
-import { quote, savedBar, savedSeries } from '../../db/schema.ts';
-import type { DayQuote, SeriesState } from '../market/daily-series.ts';
+import { savedBar, savedSeries } from '../../db/schema.ts';
+import type { SeriesState } from '../market/daily-series.ts';
 import type { Bar, BarSource } from '../market/types.ts';
 import { insertInParts, type Transaction } from './collection/jobs.ts';
 
@@ -35,15 +35,6 @@ const insertBars = (transaction: Transaction, key: SeriesKey, bars: Bar[]): Prom
       .values(part.map(({ time, ...prices }) => ({ ...prices, ...key, date: toDate(time) })))
       .onConflictDoNothing(),
   );
-
-export const readDayQuote = async (symbol: string): Promise<DayQuote | undefined> => {
-  const [row] = await db.select().from(quote).where(eq(quote.id, symbol));
-  if (!row || row.last === null || row.time === null) {
-    return undefined;
-  }
-  const { high, isMarketClosed, last, low, open, time, volume } = row;
-  return { high, isMarketClosed: isMarketClosed === true, last, low, open, time, volume };
-};
 
 export const readSavedState = async (key: SeriesKey): Promise<SeriesState | undefined> => {
   const [[series], [{ newest }]] = await Promise.all([

@@ -111,6 +111,10 @@ export const getHistoryBroker = (): Broker | undefined => getFugle() ?? getFubon
 /** The broker with a key to read prices of the moment from: the one that may be asked more often. */
 export const getLiveBroker = (): Broker | undefined => getFubon() ?? getFugle();
 
+/** The broker that bars came from before, if its key is still there. */
+export const getBroker = (id: Broker['id']): Broker | undefined =>
+  id === 'fugle' ? getFugle() : getFubon();
+
 export const getBrokerCode = (symbol: string): string => CODES[symbol] ?? symbol;
 
 /** When the requests of the last minute were sent. */

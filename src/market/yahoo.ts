@@ -127,25 +127,21 @@ export const toBars = (
   const { unit, width } = getIntervalRule(instrument.market, timeframe, isAdjusted);
   const periods = readTradingPeriods(meta);
 
-  const bars = quotes.flatMap(({ adjclose, close, date, high, low, open, volume }, index) => {
-    // An open it does not have can also come as 0.
-    if (!open || high === null || low === null) {
+  const bars = quotes.flatMap(({ adjclose, close, date, high, low, open, volume }) => {
+    // An open it does not have can also come as 0. The newest day can come without its close, and is
+    // left out until it has one: the price of the moment is not part of the history.
+    if (!open || high === null || low === null || close === null) {
       return [];
     }
     // On a day without trading Yahoo repeats the last price; an index never has a volume.
     if (unit && instrument.type !== 'index' && !volume && high === low) {
       return [];
     }
-    // The newest daily bar can come without its close.
-    const price = close ?? (unit && index === quotes.length - 1 ? meta.regularMarketPrice : null);
-    if (price === null) {
-      return [];
-    }
     const time = date.getTime();
     const bar = {
-      close: price,
-      high: Math.max(high, price),
-      low: Math.min(low, price),
+      close,
+      high: Math.max(high, close),
+      low: Math.min(low, close),
       open,
       time: unit
         ? startOfPeriod(getTradingDate(time, instrument), unit)

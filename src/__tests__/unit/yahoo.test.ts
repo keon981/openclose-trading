@@ -69,7 +69,7 @@ describe('toBars', () => {
     expect(toBars(toChart([toRow('2026-12-24T01:00:00Z', FLAT)]), INDEX, '1d')).toHaveLength(1);
   });
 
-  it('should close the newest daily bar at the market price when it has no close yet', () => {
+  it('should leave out a daily bar without its close, the newest one too', () => {
     const chart = toChart(
       [
         toRow('2026-12-22T01:00:00Z', { close: null }),
@@ -78,9 +78,7 @@ describe('toBars', () => {
       ],
       { regularMarketPrice: 13 },
     );
-    const bars = toBars(chart, STOCK, '1d');
-    expect(bars.map(({ close }) => close)).toEqual([10, 13]);
-    expect(bars[1].high).toBe(13);
+    expect(toBars(chart, STOCK, '1d').map(({ time }) => time)).toEqual([Date.UTC(2026, 11, 23)]);
   });
 
   it('should name a futures day after the date it ends on', () => {
@@ -102,14 +100,11 @@ describe('toBars', () => {
 });
 
 describe('toBars with dividends taken out', () => {
-  const chart = toChart(
-    [
-      toRow('2026-12-08T01:00:00Z', { adjclose: 9, close: 10 }),
-      toRow('2026-12-10T01:00:00Z', { adjclose: 10, close: 10 }),
-      toRow('2026-12-11T01:00:00Z', { close: null }),
-    ],
-    { regularMarketPrice: 11 },
-  );
+  const chart = toChart([
+    toRow('2026-12-08T01:00:00Z', { adjclose: 9, close: 10 }),
+    toRow('2026-12-10T01:00:00Z', { adjclose: 10, close: 10 }),
+    toRow('2026-12-11T01:00:00Z', { close: 11 }),
+  ]);
 
   it('should scale the prices of a day, but not its volume', () => {
     const [bar] = toBars(chart, STOCK, '1d', true);

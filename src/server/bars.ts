@@ -5,7 +5,7 @@ import { getHistoryBroker } from '../market/brokers.ts';
 import { adjustIntradayBars, paysDividends } from '../market/dividends.ts';
 import { SourceRefusal } from '../market/source-refusal.ts';
 import { readFuturesSource } from '../market/taiwan-futures.ts';
-import type { Bar, BarsQuery, SourcedBars } from '../market/types.ts';
+import type { Bar, BarSource, BarsQuery, SourcedBars } from '../market/types.ts';
 import { createYahooClient, fetchDividendFactors, fetchYahooBars } from '../market/yahoo.ts';
 import { loadBrokerBars } from './broker-bars.ts';
 import { createCache } from './cache.ts';
@@ -54,37 +54,48 @@ export const loadBars = async (query: BarsQuery): Promise<SourcedBars> => {
     return loadTaiwanDays({ ...query, isAdjusted });
   }
 
-  const key = [id, timeframe, countBack, before ?? 'latest', isAdjusted].join('|');
   const load = (
+    source: BarSource,
     fetchBars: (asked: BarsQuery) => Promise<Bar[]>,
     latestTtl = LATEST_TTL,
-  ): Promise<Bar[]> =>
-    rememberBars(key, before === undefined ? latestTtl : HISTORY_TTL, () =>
+  ): Promise<Bar[]> => {
+    const key = [source, id, timeframe, countBack, before ?? 'latest', isAdjusted].join('|');
+    return rememberBars(key, before === undefined ? latestTtl : HISTORY_TTL, () =>
       fetchBars({ ...query, isAdjusted }),
     );
+  };
   switch (market) {
     case 'crypto':
-      return { bars: await load(fetchBinanceBars), isStandIn: false, source: 'binance' };
+      return { bars: await load('binance', fetchBinanceBars), isStandIn: false, source: 'binance' };
     case 'taifex': {
       const { product } = readFuturesSource(instrument);
       const isLimited = await catchUpDerivatives(`futures-${product}`);
-      return { bars: await load(loadFuturesBars), isLimited, isStandIn: false, source: 'finmind' };
+      return {
+        bars: await load('finmind', loadFuturesBars),
+        isLimited,
+        isStandIn: false,
+        source: 'finmind',
+      };
     }
     case 'tw': {
       const broker = getHistoryBroker();
       if (!broker) {
-        return { bars: await load(fetchBarsOfYahoo), isStandIn: false, source: 'yahoo' };
+        return { bars: await load('yahoo', fetchBarsOfYahoo), isStandIn: false, source: 'yahoo' };
       }
       if (instrument.type === 'index' && !isIntraday(timeframe)) {
         // Yahoo's go back further, and are the first choice.
         try {
-          return { bars: await load(fetchBarsOfYahoo), isStandIn: false, source: 'yahoo' };
+          return { bars: await load('yahoo', fetchBarsOfYahoo), isStandIn: false, source: 'yahoo' };
         } catch (error) {
           console.error(`Bars of ${id} from Yahoo failed:`, error);
         }
       }
       try {
-        const bars = await load((asked) => loadBrokerBars(broker, asked), LATEST_BROKER_TTL);
+        const bars = await load(
+          broker.id,
+          (asked) => loadBrokerBars(broker, asked),
+          LATEST_BROKER_TTL,
+        );
         return { bars, isStandIn: false, source: broker.id };
       } catch (error) {
         console.error(`Bars of ${id} from ${broker.id} failed:`, error);
@@ -98,6 +109,6 @@ export const loadBars = async (query: BarsQuery): Promise<SourcedBars> => {
       }
     }
     default:
-      return { bars: await load(fetchBarsOfYahoo), isStandIn: false, source: 'yahoo' };
+      return { bars: await load('yahoo', fetchBarsOfYahoo), isStandIn: false, source: 'yahoo' };
   }
 };

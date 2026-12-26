@@ -1,0 +1,30 @@
+import { expect, it, vi } from 'vite-plus/test';
+import type { Bar, Instrument } from '../../market/types.ts';
+
+const { fetchYahooBars, loadBrokerBars } = vi.hoisted(() => ({
+  fetchYahooBars: vi.fn<() => Promise<Bar[]>>(),
+  loadBrokerBars: vi.fn<() => Promise<Bar[]>>(),
+}));
+vi.mock('../../../durable-objects/bar-retry.ts', () => ({ BarRetry: {} }));
+vi.mock('../../market/brokers.ts', () => ({
+  getHistoryBroker: () => ({ id: 'fugle', name: '富果' }),
+}));
+vi.mock('../../market/yahoo.ts', () => ({ createYahooClient: () => ({}), fetchYahooBars }));
+vi.mock('../../server/broker-bars.ts', () => ({ loadBrokerBars }));
+vi.mock('../../server/collection/derivative-jobs.ts', () => ({}));
+vi.mock('../../server/daily-bars.ts', () => ({}));
+vi.mock('../../server/futures.ts', () => ({}));
+
+const { loadBars } = await import('../../server/bars.ts');
+
+const toBar = (close: number): Bar => ({ close, high: 1, low: 1, open: 1, time: 0, volume: 1 });
+
+it('should not name one source for the bars it remembers of another', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  fetchYahooBars.mockRejectedValueOnce(new Error('down')).mockResolvedValue([toBar(1)]);
+  loadBrokerBars.mockResolvedValue([toBar(2)]);
+  const instrument = { id: '^TWII', market: 'tw', type: 'index' } as Instrument;
+  const query = { countBack: 5, instrument, timeframe: '1w' } as const;
+  expect(await loadBars(query)).toMatchObject({ bars: [toBar(2)], source: 'fugle' });
+  expect(await loadBars(query)).toMatchObject({ bars: [toBar(1)], source: 'yahoo' });
+});

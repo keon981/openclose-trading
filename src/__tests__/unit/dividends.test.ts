@@ -37,6 +37,17 @@ describe('adjustIntradayBars', () => {
     ]);
   });
 
+  it('goes on from the factor after a page of older bars, not from 1', () => {
+    const factors = new Map([
+      [Date.UTC(2026, 11, 9), 0.4],
+      [Date.UTC(2026, 11, 14), 0.5],
+      [Date.UTC(2026, 11, 15), 1],
+    ]);
+    const closes = adjustIntradayBars(bars, factors, CALENDAR).map(({ close }) => close);
+    expect(closes).toEqual([40, 50, 50]);
+    expect(adjustIntradayBars([], factors, CALENDAR)).toEqual([]);
+  });
+
   it('leaves prices alone when there are no factors', () => {
     expect(adjustIntradayBars(bars, new Map(), CALENDAR)).toEqual(bars);
   });

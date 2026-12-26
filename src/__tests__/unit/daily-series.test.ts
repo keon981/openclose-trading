@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vite-plus/test';
 import {
-  addQuoteBar,
+  formLiveBar,
   getDailySources,
   isSeriesCurrent,
   keepFinalBars,
@@ -8,7 +8,12 @@ import {
 } from '../../market/daily-series.ts';
 import type { Bar } from '../../market/types.ts';
 
-const instrument = { timeZone: 'Asia/Taipei', type: 'stock' } as const;
+const instrument = {
+  market: 'tw',
+  sourceSymbol: '2330.TW',
+  timeZone: 'Asia/Taipei',
+  type: 'stock',
+} as const;
 
 const day = (date: string): number => Date.parse(date);
 const at = (clock: string): number => Date.parse(`${clock}:00+08:00`);
@@ -24,10 +29,10 @@ const toBar = (date: string): Bar => ({
 
 const toQuote = (clock: string, quote: Partial<DayQuote> = {}): DayQuote => ({
   high: 15,
-  isMarketClosed: true,
   last: 14,
   low: 13,
   open: 13.5,
+  prevClose: 10,
   time: at(clock),
   volume: 500,
   ...quote,
@@ -96,20 +101,54 @@ describe('keepFinalBars', () => {
   });
 });
 
-describe('addQuoteBar', () => {
-  const bars = [toBar('2026-12-23')];
+describe('formLiveBar', () => {
+  const NOW = at('2026-12-24T10:00');
+  const quote = toQuote('2026-12-24T10:00');
+  const series = {
+    instrument,
+    isAdjusted: false,
+    newest: toBar('2026-12-23'),
+    source: 'fugle',
+    unit: 'day',
+  } as const;
+  const today = { close: 14, high: 15, low: 13, open: 13.5, time: day('2026-12-24'), volume: 500 };
 
-  it('should add the day of the quote', () => {
-    expect(addQuoteBar(bars, { instrument, quote: toQuote('2026-12-24T13:30') })).toEqual([
-      ...bars,
-      { close: 14, high: 15, low: 13, open: 13.5, time: day('2026-12-24'), volume: 500 },
-    ]);
+  it('should make the day of its quote while the market trades', () => {
+    expect(formLiveBar(quote, series, NOW)).toEqual(today);
+    expect(formLiveBar(toQuote('2026-12-24T13:30'), series, at('2026-12-24T13:33'))).toEqual(today);
   });
 
-  it('should leave the bars as they are for a day they have, or without an open', () => {
-    const add = (quote?: DayQuote) => addQuoteBar(bars, { instrument, quote });
-    expect(add(toQuote('2026-12-23T13:30'))).toBe(bars);
-    expect(add(toQuote('2026-12-24T09:00', { open: null }))).toBe(bars);
-    expect(add()).toBe(bars);
+  it('should make none of an old quote, once the market has closed, or without an open', () => {
+    expect(formLiveBar(toQuote('2026-12-23T13:30'), series, NOW)).toBeUndefined();
+    expect(formLiveBar(quote, series, at('2026-12-24T13:40'))).toBeUndefined();
+    expect(formLiveBar({ ...quote, open: null }, series, NOW)).toBeUndefined();
+  });
+
+  it('should leave a day the source has as it is', () => {
+    const newest = toBar('2026-12-24');
+    expect(formLiveBar(quote, { ...series, newest }, NOW)).toBeUndefined();
+  });
+
+  it('should wait with adjusted bars until they end on the price the day starts from', () => {
+    const adjusted = { ...series, isAdjusted: true };
+    expect(formLiveBar(quote, adjusted, NOW)).toEqual(today);
+    // It goes ex-dividend today: 0.5 less, which the source has not worked in yet.
+    expect(formLiveBar({ ...quote, prevClose: 9.5 }, adjusted, NOW)).toBeUndefined();
+    expect(formLiveBar({ ...quote, prevClose: null }, adjusted, NOW)).toBeUndefined();
+    const newest = { ...toBar('2026-12-23'), close: 9.5 };
+    const reworked = formLiveBar({ ...quote, prevClose: 9.5 }, { ...adjusted, newest }, NOW);
+    expect(reworked).toEqual(today);
+  });
+
+  it('should bring the week up to date, adding the volume a broker leaves out', () => {
+    const week = { ...series, newest: { ...toBar('2026-12-21'), high: 20 }, unit: 'week' } as const;
+    const expected = { close: 14, high: 20, low: 9, open: 11, time: day('2026-12-21') };
+    expect(formLiveBar(quote, week, NOW)).toEqual({ ...expected, volume: 600 });
+    expect(formLiveBar(quote, { ...week, source: 'yahoo' }, NOW)?.volume).toBe(100);
+  });
+
+  it('should start a new month with its first day', () => {
+    const month = { ...series, newest: toBar('2026-11-01'), unit: 'month' } as const;
+    expect(formLiveBar(quote, month, NOW)).toEqual({ ...today, time: day('2026-12-01') });
   });
 });

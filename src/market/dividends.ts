@@ -13,14 +13,22 @@ export const scaleBar = (bar: Bar, factor: number): Bar => ({
   open: bar.open * factor,
 });
 
-/** Multiplies intraday bars, oldest first, by the factor of the day each belongs to. */
+/**
+ * Multiplies intraday bars by the factor of the day each belongs to. Both are oldest first, and the
+ * factors go on past the bars when these are a page of older ones.
+ */
 export const adjustIntradayBars = (
   bars: Bar[],
   factors: Map<number, number>,
   calendar: TradingCalendar,
 ): Bar[] => {
-  // The newest day may have no factor yet; nothing was paid out after it.
-  let factor = 1;
+  const newest = bars.at(-1);
+  if (!newest) {
+    return [];
+  }
+  const newestDay = getTradingDate(newest.time, calendar);
+  // A day may have no factor yet, and takes that of the next one. Nothing was paid out after the last.
+  let factor = [...factors].find(([day]) => day > newestDay)?.[1] ?? 1;
   return bars
     .toReversed()
     .map((bar) => {

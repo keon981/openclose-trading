@@ -1,13 +1,13 @@
-import { isIntraday, startOfPeriod } from '../market/bars.ts';
+import { isIntraday, mergeBars, startOfPeriod } from '../market/bars.ts';
 import { fetchBrokerHistory, fetchBrokerToday, type Broker } from '../market/brokers.ts';
 import { getTradingDate } from '../market/sessions.ts';
 import type { Bar, BarsQuery, Timeframe } from '../market/types.ts';
 import { createCache } from './cache.ts';
-import { readDayQuote } from './saved-bars.ts';
 
 const DAY = 24 * 60 * 60_000;
 const HISTORY_TTL = 10 * 60_000;
 const LONGEST_SPAN = 360 * DAY;
+const LONGEST_PERIOD = { month: 31 * DAY, week: 7 * DAY };
 const HOLIDAY_SLACK = 14 * DAY;
 const EARLIEST_DAY = Date.UTC(2010, 0, 1);
 const EARLIEST_MINUTE = Date.UTC(2023, 4, 23);
@@ -26,6 +26,19 @@ const rememberHistory = createCache<Bar[]>(200);
 
 const toDate = (time: number): string => new Date(time).toISOString().slice(0, 10);
 
+/**
+ * The first day to ask for in a request that reaches back to `from` or so: a week or a month is
+ * never split between two, as each would answer with a bar of its part.
+ */
+const alignStart = (from: number, to: number, timeframe: Timeframe): number => {
+  if (isIntraday(timeframe)) {
+    return from;
+  }
+  const unit = timeframe === '1M' ? 'month' : 'week';
+  const start = startOfPeriod(from, unit);
+  return to - start > LONGEST_SPAN ? startOfPeriod(start + LONGEST_PERIOD[unit], unit) : start;
+};
+
 /** Up to `countBack` bars that ended before a date, oldest first. Empty where the history starts. */
 const fetchBefore = async (broker: Broker, query: BarsQuery, before: number): Promise<Bar[]> => {
   const { countBack, timeframe } = query;
@@ -35,58 +48,37 @@ const fetchBefore = async (broker: Broker, query: BarsQuery, before: number): Pr
   let to = before;
   let bars: Bar[] = [];
   while (to >= earliest && bars.length < countBack && (missing > 0 || bars.length === 0)) {
-    const from = Math.max(earliest, to - Math.min(Math.max(missing, HOLIDAY_SLACK), LONGEST_SPAN));
+    const span = Math.min(Math.max(missing, HOLIDAY_SLACK), LONGEST_SPAN);
+    const from = Math.max(earliest, alignStart(to - span, to, timeframe));
     const older = await fetchBrokerHistory(broker, query, { from: toDate(from), to: toDate(to) });
-    bars = [...older, ...bars];
+    bars = mergeBars([...older, ...bars]);
     missing -= to - from;
     to = from - DAY;
   }
   return bars;
 };
 
-/** Brings the bar of this week or month up to the price of the day, which the history lacks. */
-const addQuote = async (bars: Bar[], { instrument, timeframe }: BarsQuery): Promise<Bar[]> => {
-  const quote = await readDayQuote(instrument.id);
-  if (!quote?.open || quote.high === null || quote.low === null) {
-    return bars;
-  }
-  const { high, last: close, low, open, volume } = quote;
-  const unit = timeframe === '1M' ? 'month' : 'week';
-  const time = startOfPeriod(getTradingDate(quote.time, instrument), unit);
-  const newest = bars.at(-1);
-  if (!newest || newest.time < time) {
-    return [...bars, { close, high, low, open, time, volume: volume ?? 0 }];
-  }
-  return newest.time === time
-    ? [
-        ...bars.slice(0, -1),
-        {
-          ...newest,
-          close,
-          high: Math.max(newest.high, high),
-          low: Math.min(newest.low, low),
-        },
-      ]
-    : bars;
-};
-
 /** Bars of a Taiwan stock from a broker: within the day, or by the week or month. */
 export const loadBrokerBars = async (broker: Broker, query: BarsQuery): Promise<Bar[]> => {
-  const { before, countBack, instrument, isAdjusted, timeframe } = query;
-  if (before !== undefined) {
-    // The day of the bar asked about may have older ones.
-    const end = isIntraday(timeframe) ? getTradingDate(before, instrument) : before - DAY;
-    const bars = await fetchBefore(broker, query, end);
-    return bars.filter(({ time }) => time < before).slice(-countBack);
-  }
-
-  const today = isIntraday(timeframe) ? await fetchBrokerToday(broker, query) : [];
+  const { before = Infinity, countBack, instrument, isAdjusted, timeframe } = query;
+  const isLatest = before === Infinity;
+  const hasToday =
+    isIntraday(timeframe) &&
+    (isLatest || getTradingDate(before, instrument) === getTradingDate(Date.now(), instrument));
+  const newest = hasToday ? await fetchBrokerToday(broker, query) : [];
+  const today = newest.filter(({ time }) => time < before);
   if (today.length >= countBack) {
     return today.slice(-countBack);
   }
-  const end = today.length > 0 ? getTradingDate(today[0].time, instrument) - DAY : Date.now();
+
+  let end = Date.now();
+  if (newest.length > 0) {
+    end = getTradingDate(newest[0].time, instrument) - DAY;
+  } else if (!isLatest) {
+    // The day of the bar asked about may have older ones.
+    end = isIntraday(timeframe) ? getTradingDate(before, instrument) : before - DAY;
+  }
   const key = [broker.id, instrument.id, timeframe, isAdjusted, countBack, toDate(end)].join('|');
   const older = await rememberHistory(key, HISTORY_TTL, () => fetchBefore(broker, query, end));
-  const bars = isIntraday(timeframe) ? [...older, ...today] : await addQuote(older, query);
-  return bars.slice(-countBack);
+  return [...older, ...today].filter(({ time }) => time < before).slice(-countBack);
 };

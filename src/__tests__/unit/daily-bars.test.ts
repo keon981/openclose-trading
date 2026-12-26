@@ -36,7 +36,6 @@ vi.mock('../../server/saved-bars.ts', () => ({
       });
     }
   },
-  readDayQuote: async () => undefined,
   readSavedBars: async (key: SeriesKey, { countBack }: BarRange) =>
     saved.get(describeKey(key))?.bars.slice(-countBack) ?? [],
   readSavedState: async (key: SeriesKey): Promise<SeriesState | undefined> => {
@@ -60,7 +59,7 @@ vi.mock('../../market/yahoo.ts', () => ({ createYahooClient: () => ({}), fetchYa
 const fetchExDates = vi.hoisted(() => vi.fn<() => Promise<Map<string, string[]>>>());
 vi.mock('../../market/ex-dates.ts', () => ({ fetchExDates }));
 
-const env = vi.hoisted((): { FINMIND_TOKEN?: string; FUGLE_API_KEY?: string } => ({}));
+const env = vi.hoisted((): Record<string, string> => ({}));
 vi.mock('void/env', () => ({ env }));
 
 const { FinMindBlockedError, FinMindLimitError, FinMindPlanError } =
@@ -104,8 +103,9 @@ const answerAsBroker = (days: number[], status = 200) => {
 };
 
 beforeEach(() => {
-  env.FINMIND_TOKEN = '';
-  env.FUGLE_API_KEY = '';
+  for (const key of Object.keys(env)) {
+    delete env[key];
+  }
   vi.unstubAllGlobals();
   listed.clear();
   saved.clear();
@@ -182,26 +182,91 @@ describe('loadDailyBars', () => {
   });
 });
 
+describe('loadDailyBars of adjusted prices', () => {
+  it('should hold those of Yahoo without saving them, of a listed stock too', async () => {
+    listed.add('40');
+    expect(await load('40', true)).toMatchObject({ bars: YAHOO_BARS, source: 'yahoo' });
+    expect(await load('40', true)).toMatchObject({ bars: YAHOO_BARS, source: 'yahoo' });
+    expect(fetchYahooBars).toHaveBeenCalledTimes(1);
+    expect(saved.size).toBe(0);
+  });
+
+  it('should pay no heed to those of Yahoo saved before', async () => {
+    listed.add('41');
+    const old: NewBars = { bars: [toBar(9, 99)], checkedAt: Date.now(), source: 'yahoo' };
+    saved.set('41|true', old);
+    expect(await load('41', true)).toMatchObject({ bars: YAHOO_BARS });
+    expect(saved.get('41|true')).toBe(old);
+    fetchYahooBars.mockResolvedValue([]);
+    listed.add('42');
+    saved.set('42|true', old);
+    expect((await load('42', true)).bars).toEqual([]);
+  });
+
+  it('should save those of a source with a key', async () => {
+    env.FINMIND_TOKEN = 'paid';
+    listed.add('43');
+    await load('43', true);
+    expect(saved.get('43|true')).toMatchObject({ bars: FINMIND_BARS, source: 'finmind' });
+  });
+
+  it('should show what was got again, from Yahoo or in its place', async () => {
+    listed.add('44');
+    saved.set('44|true', { bars: FINMIND_BARS, checkedAt: Date.now(), source: 'finmind' });
+    await refetchDailyBars(createStock('44'), true);
+    expect(await load('44', true)).toMatchObject({ bars: YAHOO_BARS, source: 'yahoo' });
+    env.FINMIND_TOKEN = 'paid';
+    await refetchDailyBars(createStock('44'), true);
+    expect(await load('44', true)).toMatchObject({ bars: FINMIND_BARS, source: 'finmind' });
+  });
+});
+
+describe('loadDailyBars of a broker', () => {
+  const fubon = { FUBON_API_KEY: 'key', FUBON_CERT_PATH: 'cert', FUBON_ID: 'id' };
+  const bars = [toBar(20, 1)];
+
+  it('should go on with the broker the series is from when there is another', async () => {
+    const fetch = answerAsBroker([10]);
+    Object.assign(env, fubon);
+    listed.add('50');
+    saved.set('50|true', { bars, checkedAt: 0, source: 'fubon' });
+    expect(await load('50', true)).toMatchObject({ isStandIn: false, source: 'fubon' });
+    expect(fetch.mock.calls.length).toBeGreaterThan(0);
+    expect(fetch.mock.calls.every(([url]) => url.startsWith('http://127.0.0.1'))).toBe(true);
+  });
+
+  it('should not turn to another broker when its key is gone', async () => {
+    const fetch = answerAsBroker([10]);
+    listed.add('51');
+    saved.set('51|true', { bars, checkedAt: 0, source: 'fubon' });
+    expect(await load('51', true)).toMatchObject({ isStandIn: true, source: 'yahoo' });
+    saved.set('51|true', { bars, checkedAt: Date.now(), source: 'fubon' });
+    expect(await load('51', true)).toMatchObject({ bars, isStandIn: false, source: 'fubon' });
+    expect(fetch).not.toHaveBeenCalled();
+  });
+});
+
 describe('loadDailyBars after an ex-dividend day', () => {
   // Each stock starts from another day, as the answers of the exchange are kept by range.
   const save = (id: string, daysAgo: number, isAdjusted = true) => {
     listed.add(id);
     const bars = [toBar(daysAgo + 5, 21), toBar(daysAgo, 25)];
-    saved.set(`${id}|${isAdjusted}`, { bars, checkedAt: 0, source: 'yahoo' });
+    saved.set(`${id}|${isAdjusted}`, { bars, checkedAt: 0, source: 'finmind' });
     return bars;
   };
 
   it('should get the whole series again, from the source it came from', async () => {
     save('30', 15);
     fetchExDates.mockResolvedValue(new Map([['30', ['2026-01-01']]]));
-    expect((await load('30', true)).bars).toEqual(YAHOO_BARS);
-    expect(saved.get('30|true')).toMatchObject({ bars: YAHOO_BARS, source: 'yahoo' });
+    expect((await load('30', true)).bars).toEqual(FINMIND_BARS);
+    expect(saved.get('30|true')).toMatchObject({ bars: FINMIND_BARS, source: 'finmind' });
   });
 
   it('should only add the new days when it was another stock', async () => {
     const old = save('31', 16);
+    fetchTaiwanPrices.mockResolvedValue(FINMIND_BARS.slice(2));
     fetchExDates.mockResolvedValue(new Map([['30', ['2026-01-01']]]));
-    expect((await load('31', true)).bars).toEqual([...old, YAHOO_BARS[1]]);
+    expect((await load('31', true)).bars).toEqual([...old, FINMIND_BARS[2]]);
   });
 
   it('should add nothing while the exchange cannot tell', async () => {
@@ -209,7 +274,7 @@ describe('loadDailyBars after an ex-dividend day', () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     fetchExDates.mockRejectedValue(new Error('down'));
     expect((await load('32', true)).bars).toEqual(old);
-    expect(fetchYahooBars).not.toHaveBeenCalled();
+    expect(fetchTaiwanPrices).not.toHaveBeenCalled();
   });
 
   it('should not ask the exchange about prices that are not adjusted', async () => {

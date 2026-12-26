@@ -312,9 +312,13 @@ export const createMarketWidget = (
           volume: volume ?? undefined,
         },
       ]);
+      if (time !== null) {
+        void feed
+          .showQuote(id, { high, last, low, open, prevClose, time, volume })
+          .then(() => id === chart.getSymbol() && colorLastPrice(chart));
+      }
       if (id === chart.getSymbol()) {
         showDay(id);
-        void feed.refresh(id).then(() => colorLastPrice(chart));
       }
     },
   };
