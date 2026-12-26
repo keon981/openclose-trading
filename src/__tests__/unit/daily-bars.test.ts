@@ -341,7 +341,9 @@ describe('loadDailyBars after an ex-dividend day', () => {
 
   /** The stock closed at `closeBefore` on the day before. */
   const goEx = (id: string, daysAgo: number, closeBefore: number | null = 25) =>
-    fetchExDays.mockResolvedValue(new Map([[id, [{ closeBefore, date: toDate(daysAgo) }]]]));
+    fetchExDays.mockResolvedValue(
+      new Map([[id, [{ closeBefore, date: toDate(daysAgo), kind: 'dividend' }]]]),
+    );
 
   /** Loads as if the wait between two questions to a source were over. */
   const loadLater = (id: string) => {
@@ -487,6 +489,53 @@ describe('loadDailyBars after an ex-dividend day', () => {
     expect((await load('64', true)).bars).toEqual(
       old.map((bar) => ({ ...bar, time: bar.time - DAY })),
     );
+  });
+
+  it('should get the whole series again after a halt for a split', async () => {
+    save('65', 47);
+    const day: ExDay = { closeBefore: 25, date: toDate(36), kind: 'split' };
+    fetchExDays.mockResolvedValue(new Map([['65', [day]]]));
+    // It last traded eleven days before it came back.
+    const bars = [toBar(52, 4.2), toBar(47, 5), toBar(36, 5.1)];
+    fetchTaiwanPrices.mockResolvedValue(bars);
+    expect((await load('65', true)).bars).toEqual(bars);
+    expect(saved.get('65|true')).toMatchObject({ bars, source: 'finmind' });
+  });
+
+  it('should add nothing after a halt until the source has worked the reduction in', async () => {
+    const old = save('66', 48);
+    const day: ExDay = { closeBefore: 25, date: toDate(37), kind: 'capital_reduction' };
+    fetchExDays.mockResolvedValue(new Map([['66', [day]]]));
+    fetchTaiwanPrices.mockResolvedValue([...old, toBar(37, 60)]);
+    expect((await load('66', true)).bars).toEqual(old);
+  });
+
+  it('should take the price before from whichever of two on one day says it', async () => {
+    save('67', 49);
+    const date = toDate(48);
+    fetchExDays.mockResolvedValue(
+      new Map([
+        [
+          '67',
+          [
+            { closeBefore: 25, date, kind: 'dividend' },
+            { closeBefore: null, date, kind: 'capital_reduction' },
+          ],
+        ],
+      ]),
+    );
+    const bars = [toBar(54, 20), toBar(49, 24), toBar(48, 24)];
+    fetchTaiwanPrices.mockResolvedValue(bars);
+    expect((await load('67', true)).bars).toEqual(bars);
+  });
+
+  it('should ask the exchange once when two charts open together', async () => {
+    save('68', 53);
+    save('69', 53);
+    goEx('99', 52);
+    fetchTaiwanPrices.mockResolvedValue([]);
+    await Promise.all([load('68', true), load('69', true)]);
+    expect(fetchExDays).toHaveBeenCalledTimes(1);
   });
 
   it('should ask again when the exchange had nothing, and keep what it had', async () => {

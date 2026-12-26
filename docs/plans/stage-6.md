@@ -49,7 +49,7 @@ Stage 6 承接使用者於 2026-12-27 確認的「重要不緊急」分類，並
 | 切片 | 名稱 | 前置依賴 | `code` | `review` | 狀態 |
 |---|---|---|---|---|---|
 | 6.1 | 準優先於遠原則與 D9 商品細分類、補收 `^TWOII` | 無 | claude | grok + gemini | 已完成 |
-| 6.2 | D2 進階：減資、面額變更、ETF 分割自動重抓 | 6.1 | claude | grok + gemini | 待指派 |
+| 6.2 | D2 進階：減資、面額變更、ETF 分割自動重抓 | 6.1 | claude | grok + gemini | 已完成 |
 | 6.3 | D4 冷門股無一般交易成交日日曆語意 | 6.1 | claude | grok + gemini | 待指派 |
 | 6.4 | D10 期貨近月連續換月價差調整（`B-ADJ`） | 無 | claude | grok + gemini | 待指派 |
 | 6.5 | D7 進階：整股／整口約束與保證金追繳引擎 | 6.1 | claude | grok + gemini | 待指派 |
@@ -97,12 +97,12 @@ Stage 6 承接使用者於 2026-12-27 確認的「重要不緊急」分類，並
 
 對應測試：`src/__tests__/unit/ex-dates.test.ts`、`src/__tests__/unit/daily-bars.test.ts`
 
-- [ ] **6.2.1** 實測並擴充交易所 4 類公司行動參考價表（`ex-dates.ts`）
+- [x] **6.2.1** 實測並擴充交易所 4 類公司行動參考價表（`ex-dates.ts`）
   - 動手前先以本機 `fetch` 實測確認線上 `fields` 索引與欄名未變動，並以實測結果為準：
     - 上市（`twse`）：除權息 `/rwd/en/exRight/TWT49U`（維持英文版）、減資 `/rwd/zh/reducation/TWTAUU`、變更面額 `/rwd/zh/change/TWTB8U`、ETF 分割 `/rwd/zh/split/TWTCAU`。
     - 上櫃（`tpex`）：除權息 `/www/zh-tw/bulletin/exDailyQ`、減資 `/www/zh-tw/bulletin/revivt`、變更面額 `/www/zh-tw/bulletin/pvChgRslt`、ETF 分割 `/www/zh-tw/bulletin/etfSplitRslt`。
   - 合併查詢回傳 `Map<string, ExDay[]>`（每筆可帶事件類型 `kind`，同日多事件保留不覆蓋），沿用既有 `closeBefore` 驗證邏輯。
-- [ ] **6.2.2** 錯誤隔離、快取與循序節流（`ex-dates.ts`、`daily-bars.ts`）
+- [x] **6.2.2** 錯誤隔離、快取與循序節流（`ex-dates.ts`、`daily-bars.ts`）
   - 四張表任一張發生網路或格式錯誤時不可靜默略過，須拋錯讓上層進入冷卻、不推進 `newest`/`checkedAt`。
   - 四張表皆空（`size === 0`）時快取 TTL 維持 `0`。
   - 查詢同一交易所 4 支表時循序請求並視需要短間隔避免限流（測試可注入節流／fetch）。

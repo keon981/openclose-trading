@@ -223,8 +223,9 @@ const RECHECKED_DAYS = 3;
 const rememberExDays = createCache<Map<string, ExDay[]>>(20);
 
 /**
- * The last day from `from` on that a stock went ex-dividend, which changes all of its older prices.
- * That there was none at all is not kept: the exchange may just not have it yet.
+ * The last day from `from` on that changed all of the older prices of a stock: it went ex-dividend,
+ * or came back from a capital reduction, another par value or a split. That there was none at all
+ * is not kept: the exchange may just not have it yet. An exchange is asked by one chart at a time.
  */
 const findExDay = async (
   { id, sourceSymbol }: Instrument,
@@ -235,16 +236,24 @@ const findExDay = async (
   if (range.from > range.to) {
     return undefined;
   }
-  const days = await rememberExDays(
-    `${exchange}|${range.from}|${range.to}`,
-    ({ size }) => (size > 0 ? EX_DAYS_TTL : 0),
-    () => fetchExDays(exchange, range),
+  const days = await takeTurn(`ex-days|${exchange}`, () =>
+    rememberExDays(
+      `${exchange}|${range.from}|${range.to}`,
+      ({ size }) => (size > 0 ? EX_DAYS_TTL : 0),
+      () => fetchExDays(exchange, range),
+    ),
   );
-  const last = days
-    .get(id)
-    ?.toSorted((a, b) => a.date.localeCompare(b.date))
+  const own = days.get(id) ?? [];
+  const date = own
+    .map((day) => day.date)
+    .toSorted()
     .at(-1);
-  return last && { closeBefore: last.closeBefore, time: Date.parse(last.date) };
+  if (!date) {
+    return undefined;
+  }
+  // Of several on one day, all know the same price before it, but one may not say it.
+  const priced = own.find((day) => day.date === date && day.closeBefore !== null);
+  return { closeBefore: priced?.closeBefore ?? null, time: Date.parse(date) };
 };
 
 interface Renewal {
@@ -254,11 +263,12 @@ interface Renewal {
 }
 
 /**
- * What a saved series of adjusted prices lacks. Around an ex-dividend day the source is asked for
- * all of it, and nothing is taken until its bar of the day before is off the price that the exchange
- * says it closed at: bars from before and after that do not go together. That the source answers as
- * it did before tells nothing, as it does so both before and after it has worked the dividend in. A
- * day that was saved already is looked at again for a while, as the exchange may have listed it late.
+ * What a saved series of adjusted prices lacks. Around a day that changes the older prices the
+ * source is asked for all of it, and nothing is taken until its last bar before that day is off the
+ * price that the exchange says it closed at: bars from before and after that do not go together.
+ * That the source answers as it did before tells nothing, as it does so both before and after it has
+ * worked the change in. A day that was saved already is looked at again for a while, as the exchange
+ * may have listed it late.
  */
 const renewSaved = async (
   key: SeriesKey,
