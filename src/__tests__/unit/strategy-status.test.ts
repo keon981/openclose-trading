@@ -113,6 +113,7 @@ describe('the display every strategy shares', () => {
       '—',
       '0',
     ]);
+    expect(readRow(show(STRATEGY, BARS, { capital: '0' }).table, 1)[0]).toBe('0\n—');
   });
 
   it('should have only the columns asked for, side by side', () => {

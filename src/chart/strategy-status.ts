@@ -66,7 +66,7 @@ const drawTable = (
   const columns = [
     {
       isShown: settings.isNetProfitShown,
-      text: `${write(netProfit)}\n${write((netProfit / capital) * 100)} %`,
+      text: `${write(netProfit)}\n${capital > 0 ? `${write((netProfit / capital) * 100)} %` : '—'}`,
       title: 'Netprofit',
       tone,
     },

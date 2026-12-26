@@ -205,6 +205,38 @@ describe('runBacktest', () => {
     expect(orders.map(({ note }) => note)).toEqual(['Long', 'Out']);
   });
 
+  it('should tax purchases as well where the market does', () => {
+    const bars = createBars(flat(100), flat(100), flat(200));
+    const decide = follow({ 0: LONG, 1: { exit: { note: 'Out', side: 'long' } } });
+    const taxed = { ...RULES, taxPercent: 1 };
+    expect(runBacktest(bars, decide, taxed).trades[0].costs).toBeCloseTo(20, 10);
+    const both = runBacktest(bars, decide, { ...taxed, isBuyTaxed: true });
+    expect(both.trades[0].costs).toBeCloseTo(30, 10);
+  });
+
+  it('should not turn round once closing has used up the account', () => {
+    // Worth 5,000 at the close it is decided on, and less than nothing at the open it is filled at.
+    const { equity, orders, trades } = runBacktest(
+      createBars(flat(100), flat(100), flat(150), flat(250), flat(250)),
+      follow({ 0: SHORT, 2: LONG }),
+      { ...RULES, size: { amount: 100, unit: 'units' } },
+    );
+    expect(orders).toEqual([
+      { bar: 1, isBuy: false, isEntry: true, note: 'Short', price: 100, quantity: 100 },
+      { bar: 3, isBuy: true, isEntry: false, note: 'Long', price: 250, quantity: 100 },
+    ]);
+    expect(trades).toHaveLength(1);
+    expect(equity.at(-1)?.equity).toBe(-5000);
+  });
+
+  it('should not trade without capital or at a price of nothing', () => {
+    const bars = createBars(flat(100), flat(100), flat(110));
+    const broke = runBacktest(bars, follow({ 0: LONG }), { ...RULES, capital: 0 });
+    expect(broke).toMatchObject({ maxDrawdown: 0, maxDrawdownPercent: 0, orders: [], trades: [] });
+    const sunk = createBars(flat(10), flat(-5), flat(-5));
+    expect(runBacktest(sunk, follow({ 0: LONG, 1: LONG }), RULES).orders).toEqual([]);
+  });
+
   it('should do nothing without bars or decisions', () => {
     expect(runBacktest([], follow({}), RULES)).toMatchObject({
       equity: [],
@@ -281,7 +313,7 @@ describe('summarizeAccount', () => {
       { equity: 110, time: Date.UTC(2026, 0, 31) },
       { equity: 99, time: Date.UTC(2026, 1, 28) },
     ];
-    const entry = { bar: 0, note: '', price: 50, time: equity[0].time };
+    const entry = { bar: 0, note: '', price: 52, time: equity[0].time };
     const trade = {
       costs: 0,
       drawdown: 0,
@@ -295,7 +327,7 @@ describe('summarizeAccount', () => {
     };
     const summary = summarizeAccount(
       { equity, maxDrawdown: 0, maxDrawdownPercent: 0, orders: [], trades: [trade] },
-      { capital: 100, lastClose: 55 },
+      { capital: 100, firstOpen: 50, lastClose: 55 },
     );
     // January +10%, February -10%: a mean of 0, a deviation of 10%.
     const riskFree = 0.02 / 12;
@@ -303,7 +335,41 @@ describe('summarizeAccount', () => {
     expect(summary.sortino).toBeCloseTo(-riskFree / Math.sqrt((0.1 + riskFree) ** 2 / 2), 10);
     expect(summary.buyAndHold).toBeCloseTo(10, 10);
     expect(summary.openProfit).toBe(-1);
-    expect(summary.annualReturn).toBeLessThan(0);
+    // Nothing is closed yet.
+    expect(summary).toMatchObject({ annualReturn: 0, totalReturn: 0 });
+  });
+
+  it('should take the returns of the closed trades over the whole period', () => {
+    const year = 365.25 * DAY;
+    const trade = {
+      costs: 0,
+      drawdown: 0,
+      entry: { bar: 1, note: '', price: 80, time: year },
+      exit: { bar: 2, note: '', price: 90, time: 2 * year },
+      profit: 21,
+      profitPercent: 21,
+      quantity: 1,
+      runUp: 0,
+      side: 'long' as const,
+    };
+    const open = { ...trade, exit: null, profit: 50 };
+    const equity = [100, 100, 171].map((worth, index) => ({ equity: worth, time: index * year }));
+    const backtest = {
+      equity,
+      maxDrawdown: 0,
+      maxDrawdownPercent: 0,
+      orders: [],
+      trades: [trade, open],
+    };
+    const prices = { firstOpen: 50, lastClose: 100 };
+    const summary = summarizeAccount(backtest, { capital: 100, ...prices });
+    expect(summary.annualReturn).toBeCloseTo(10, 10);
+    expect(summary.totalReturn).toBeCloseTo(21, 10);
+    expect(summary).toMatchObject({ buyAndHold: 100, openProfit: 50 });
+    expect(summarizeAccount(backtest, { capital: 0, ...prices })).toMatchObject({
+      annualReturn: null,
+      totalReturn: null,
+    });
   });
 
   it('should call an account that is used up a loss of all of it', () => {
@@ -312,7 +378,9 @@ describe('summarizeAccount', () => {
       follow({ 0: SHORT }),
       { ...RULES, size: { amount: 100, unit: 'percent' } },
     );
-    expect(summarizeAccount(backtest, { capital: 10_000, lastClose: 250 })).toMatchObject({
+    expect(
+      summarizeAccount(backtest, { capital: 10_000, firstOpen: 100, lastClose: 250 }),
+    ).toMatchObject({
       annualReturn: -100,
       openProfit: 0,
     });
@@ -320,18 +388,21 @@ describe('summarizeAccount', () => {
 
   it('should say nothing of an account that never traded', () => {
     const backtest = runBacktest(createBars(flat(1)), follow({}), RULES);
-    expect(summarizeAccount(backtest, { capital: 10_000, lastClose: 1 })).toEqual({
+    expect(summarizeAccount(backtest, { capital: 10_000, firstOpen: 1, lastClose: 1 })).toEqual({
       annualReturn: null,
       buyAndHold: null,
       openProfit: 0,
       sharpe: null,
       sortino: null,
+      totalReturn: 0,
     });
   });
 
   it('should have no ratios within one month', () => {
     const backtest = runBacktest(createBars(flat(1), flat(1), flat(2)), follow({ 0: LONG }), RULES);
-    expect(summarizeAccount(backtest, { capital: 10_000, lastClose: 2 })).toMatchObject({
+    expect(
+      summarizeAccount(backtest, { capital: 10_000, firstOpen: 1, lastClose: 2 }),
+    ).toMatchObject({
       buyAndHold: 100,
       openProfit: 10,
       sharpe: null,

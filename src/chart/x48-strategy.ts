@@ -75,7 +75,7 @@ const INPUTS = {
   isStopShown: { default: true, label: '最近低點停損線' },
   isTrailingShown: { default: false, label: '移動停利停損線' },
   isPainted: { default: true, label: '均線間填色' },
-  ...describeProperties({ capital: '200', costs: '自訂', feePercent: '0.1' }),
+  ...describeProperties(),
   isSpotOnly: { default: false, label: '現貨模式（只做多）' },
   isProtected: { default: true, label: '自動停利停損（0＝不設）' },
   takeProfitLong: { default: 0, kind: 'number', label: '多單停利 %', min: 0 },

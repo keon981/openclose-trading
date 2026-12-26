@@ -182,7 +182,7 @@ const RULES: ClassicStrategy[] = [
 export const DIRECTIONS = { both: '多空都做', long: '只做多', short: '只做空' };
 
 export const COMMON_INPUTS = {
-  ...describeProperties({ capital: '1,000,000', costs: '依市場', feePercent: '0' }),
+  ...describeProperties(),
   direction: { default: DIRECTIONS.both, label: '方向', options: Object.values(DIRECTIONS) },
   takeProfit: { default: '0', kind: 'text', label: '停利 %（0＝不設）' },
   stopLoss: { default: '0', kind: 'text', label: '停損 %（0＝不設）' },

@@ -90,7 +90,7 @@ const describeSpan = (
   // Bars of a Taiwan stock within the day are never adjusted.
   const isShownAdjusted = isAdjusted() && !(currency === 'TWD' && isIntraday(timeframe));
   const isCutShort = barsBefore === 0 && !isLoading;
-  const days = `${format.format(from)}${isCutShort ? '（最早的 K 線）' : ''}–${format.format(to)}`;
+  const days = `${format.format(from)}${isCutShort ? '（已載入的最早 K 線）' : ''}–${format.format(to)}`;
   return [
     timeframe,
     ...(bars > 0 ? [days, `${formatNumber(bars)} 根 K 線`] : ['回測區間裡沒有 K 線']),

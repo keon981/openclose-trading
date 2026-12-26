@@ -8,7 +8,7 @@ const RETRY_DELAY = 30_000;
 
 /**
  * Loads older bars, up to a limit, for as long as a strategy on the chart is short of its period's
- * and of those before it that its lines settle on. Returns what stops it.
+ * and of those before it that its lines settle on. One without a first day is short of none. Returns what stops it.
  */
 export const loadBacktestBars = (widget: ChartWidget, backtests: BacktestStore): (() => void) => {
   const chart = widget.getChart();
@@ -17,7 +17,8 @@ export const loadBacktestBars = (widget: ChartWidget, backtests: BacktestStore):
   const isShort = (): boolean =>
     chart.getData().length < MOST_BARS &&
     [...backtests.getSnapshot().values()].some(
-      ({ barsBefore, symbol, timeframe }) =>
+      ({ barsBefore, hasStart, symbol, timeframe }) =>
+        hasStart &&
         barsBefore < WARM_UP_BARS &&
         symbol === chart.getSymbol() &&
         timeframe === widget.getTimeframe(),
@@ -39,6 +40,11 @@ export const loadBacktestBars = (widget: ChartWidget, backtests: BacktestStore):
     clearTimeout(retry);
     retry = state === 'error' ? setTimeout(tryAgain, RETRY_DELAY) : undefined;
     backtests.setLoading(state === 'loading');
+  });
+  // What failed was of the symbol before.
+  chart.on('symbolChange', () => {
+    clearTimeout(retry);
+    retry = undefined;
   });
   // The results come while the chart is still working out the rest.
   const unsubscribe = backtests.subscribe(() => queueMicrotask(load));

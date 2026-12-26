@@ -20,7 +20,7 @@ interface Figure {
 }
 
 const LABELS = {
-  cagr: '年化報酬',
+  cagr: '年化報酬（已平倉）',
   drawdown: '回撤',
   equityCurve: '權益曲線',
   maxDrawdown: '最大回撤',
@@ -28,7 +28,7 @@ const LABELS = {
   profitFactor: '獲利因子',
   sharpe: '夏普值',
   sortino: '索提諾值',
-  totalReturn: '總報酬',
+  totalReturn: '總報酬（已平倉）',
   trades: '交易筆數',
   winRate: '勝率',
 };
@@ -37,7 +37,7 @@ const formatPercent = (value: number | null): string =>
   value === null ? '—' : `${formatAmount(value)}%`;
 
 const FIGURES: Figure[] = [
-  { format: formatSignedAmount, hasTone: true, key: 'netProfit', label: '淨利' },
+  { format: formatSignedAmount, hasTone: true, key: 'netProfit', label: '淨利（已平倉）' },
   { format: formatAmount, key: 'grossProfit', label: '毛利' },
   { format: formatAmount, key: 'grossLoss', label: '毛損' },
   { format: formatAmount, key: 'profitFactor', label: '獲利因子' },
@@ -70,10 +70,11 @@ function Dashboard({ result, theme }: BacktestReportProps) {
   return (
     <FinanceChart
       create={(container) => {
-        const { backtest, capital, lastClose } = result;
+        const { backtest, capital, firstOpen, lastClose } = result;
         const { count, profitFactor, winRate, wins } = summarizeTrades(backtest.trades);
-        const { annualReturn, sharpe, sortino } = summarizeAccount(backtest, {
+        const { annualReturn, sharpe, sortino, totalReturn } = summarizeAccount(backtest, {
           capital,
+          firstOpen,
           lastClose,
         });
         return new PerformanceDashboard(container, {
@@ -87,7 +88,7 @@ function Dashboard({ result, theme }: BacktestReportProps) {
               profitFactor: profitFactor ?? (wins > 0 ? Infinity : 0),
               sharpe: sharpe ?? 0,
               sortino: sortino ?? 0,
-              totalReturnPct: (backtest.equity.at(-1)?.equity ?? capital) / capital - 1,
+              totalReturnPct: (totalReturn ?? 0) / 100,
               trades: count,
               winRate: (winRate ?? 0) / 100,
             },
@@ -100,12 +101,12 @@ function Dashboard({ result, theme }: BacktestReportProps) {
 }
 
 function SummaryTable({
-  result: { backtest, capital, currency, lastClose },
+  result: { backtest, capital, currency, firstOpen, lastClose },
 }: {
   result: StrategyResult;
 }) {
   const { maxDrawdown, maxDrawdownPercent, trades } = backtest;
-  const { buyAndHold, openProfit } = summarizeAccount(backtest, { capital, lastClose });
+  const { buyAndHold, openProfit } = summarizeAccount(backtest, { capital, firstOpen, lastClose });
   const summaries = [
     summarizeTrades(trades),
     summarizeTrades(trades.filter(({ side }) => side === 'long')),
@@ -153,7 +154,7 @@ function SummaryTable({
           <TableCell />
         </TableRow>
         <TableRow>
-          <TableCell>同期買進持有</TableCell>
+          <TableCell>買進持有（整段區間）</TableCell>
           <TableCell className={getTone(buyAndHold)}>{formatPercent(buyAndHold)}</TableCell>
           <TableCell />
           <TableCell />

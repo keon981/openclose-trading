@@ -23,12 +23,16 @@ export interface TradeSummary {
 
 /** How the account did. The rates are in percent. */
 export interface AccountSummary {
+  /** Of the closed trades, over the whole period. */
   annualReturn: number | null;
+  /** From the first open of the period to its last close. */
   buyAndHold: number | null;
   /** Of the trade still open, as of the last close. */
   openProfit: number;
   sharpe: number | null;
   sortino: number | null;
+  /** What the closed trades came to, of the capital. */
+  totalReturn: number | null;
 }
 
 const DAY = 24 * 60 * 60_000;
@@ -90,24 +94,35 @@ const getRatio = (returns: number[], deviations: number[]): number | null => {
     : null;
 };
 
-/** The account from the first entry on, by TradingView's formulas. */
+/**
+ * The account by TradingView's formulas. As there, the returns are of the closed trades, and what is
+ * still open is told apart. The ratios are from the first entry on.
+ */
 export const summarizeAccount = (
   { equity, trades }: Backtest,
-  { capital, lastClose }: { capital: number; lastClose: number },
+  { capital, firstOpen, lastClose }: { capital: number; firstOpen: number; lastClose: number },
 ): AccountSummary => {
   const first = trades.at(0);
   const last = equity.at(-1);
   if (!first || !last) {
-    return { annualReturn: null, buyAndHold: null, openProfit: 0, sharpe: null, sortino: null };
+    return {
+      annualReturn: null,
+      buyAndHold: null,
+      openProfit: 0,
+      sharpe: null,
+      sortino: null,
+      totalReturn: capital > 0 ? 0 : null,
+    };
   }
   const traded = equity.slice(Math.max(0, first.entry.bar - 1));
   const returns = getMonthlyReturns(traded);
   const mean = average(returns) ?? 0;
-  const years = (last.time - first.entry.time) / YEAR;
-  const growth = Math.max(0, last.equity / capital);
+  const years = (last.time - equity[0].time) / YEAR;
+  const gain = capital > 0 ? summarizeTrades(trades).netProfit / capital : null;
   return {
-    annualReturn: years > 0 ? (growth ** (1 / years) - 1) * 100 : null,
-    buyAndHold: (lastClose / first.entry.price - 1) * 100,
+    annualReturn:
+      gain !== null && years > 0 ? (Math.max(0, 1 + gain) ** (1 / years) - 1) * 100 : null,
+    buyAndHold: firstOpen > 0 ? (lastClose / firstOpen - 1) * 100 : null,
     openProfit: trades.at(-1)?.exit === null ? (trades.at(-1)?.profit ?? 0) : 0,
     sharpe: getRatio(
       returns,
@@ -117,5 +132,6 @@ export const summarizeAccount = (
       returns,
       returns.map((value) => Math.min(0, value - RISK_FREE_MONTH)),
     ),
+    totalReturn: gain === null ? null : gain * 100,
   };
 };

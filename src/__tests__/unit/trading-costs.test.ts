@@ -13,10 +13,11 @@ describe('getTradingCosts', () => {
     });
   });
 
-  it("should charge the futures' tax on both sides", () => {
+  it("should charge the futures' tax on both sides, and no broker's fee", () => {
     expect(getTradingCosts({ currency: 'TWD', type: 'futures' })).toEqual({
-      feePercent: 0.002,
-      taxPercent: 0,
+      feePercent: 0,
+      isBuyTaxed: true,
+      taxPercent: 0.002,
     });
   });
 

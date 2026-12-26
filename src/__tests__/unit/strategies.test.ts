@@ -28,6 +28,7 @@ const run = (
   id: string,
   bars: Bar[],
   params: IndicatorConfig['params'] = {},
+  symbol: IndicatorConfig['symbol'] = { currency: 'USD', symbol: 'TEST', type: 'stock' },
 ): {
   marks: OrderMark[];
   orders: Order[];
@@ -44,7 +45,7 @@ const run = (
     instanceId: 'one',
     interval: '1d',
     params,
-    symbol: { currency: 'USD', symbol: 'TEST', type: 'stock' },
+    symbol,
   });
   const result = store.getSnapshot().get('one');
   const marks = (output.meta?.marks ?? []) as OrderMark[];
@@ -182,7 +183,9 @@ describe('a classic strategy', () => {
   });
 
   it('should take a day left out as no limit, and stand days without any bars', () => {
-    expect(run('ma-cross-strategy', HILL, { ...CROSS, startDate: '' }).orders).toHaveLength(2);
+    const whole = run('ma-cross-strategy', HILL, { ...CROSS, startDate: '' });
+    expect(whole.orders).toHaveLength(2);
+    expect(whole.result).toMatchObject({ barsBefore: 0, hasStart: false });
     const { output, result } = run('ma-cross-strategy', HILL, { ...CROSS, endDate: '2025-06-30' });
     expect(result).toMatchObject({ bars: 0, barsBefore: 0, from: undefined, to: undefined });
     expect(result?.backtest.orders).toEqual([]);
@@ -196,6 +199,36 @@ describe('a classic strategy', () => {
     expect(profit.orders[1]).toMatchObject({ bar: 6, note: '停利', price: 16 });
     const loss = run('ma-cross-strategy', HILL, { ...CROSS, direction: '只做多', stopLoss: '1' });
     expect(loss.orders[1]).toMatchObject({ bar: 9, note: '出場' });
+  });
+
+  it("should charge the broker's fee set for futures besides the market's tax", () => {
+    const futures = { currency: 'TWD', pointValue: 200, symbol: 'TXF1!', type: 'futures' };
+    const size = { ...CROSS, tradeSize: '1', tradeUnit: '數量' };
+    const getCosts = (params: IndicatorConfig['params'], symbol = futures): number =>
+      run('ma-cross-strategy', HILL, { ...size, ...params }, symbol).result?.backtest.trades[0]
+        .costs ?? 0;
+    const value = (14 + 10) * 200;
+    expect(getCosts({})).toBeCloseTo(value * 0.00002, 10);
+    expect(getCosts({ feePercent: '0.01' })).toBeCloseTo(value * 0.00012, 10);
+    const custom = { costs: '自訂', feePercent: '0.01', taxPercent: '0.002' };
+    expect(getCosts(custom)).toBeCloseTo(value * 0.00012, 10);
+    expect(getCosts({ costs: '不計', feePercent: '1' })).toBe(0);
+    // Not where the market has a fee of its own.
+    const stock = { ...futures, pointValue: 1, type: 'stock' };
+    expect(getCosts({ feePercent: '5' }, stock)).toBeCloseTo((24 * 0.1425 + 10 * 0.3) / 100, 10);
+  });
+
+  it('should say so when it does not know what a futures contract is worth', () => {
+    const futures = { currency: 'USD', symbol: 'ZC=F', type: 'futures' };
+    expect(run('ma-cross-strategy', HILL, CROSS, futures).result?.note).toContain('合約乘數不明');
+    const known = { ...futures, pointValue: 50 };
+    expect(run('ma-cross-strategy', HILL, CROSS, known).result?.note).toBeUndefined();
+  });
+
+  it('should trade by the account where a layout holds a unit of another name', () => {
+    const old = run('ma-cross-strategy', HILL, { ...CROSS, tradeUnit: '權益 %' });
+    expect(old.orders).toHaveLength(2);
+    expect(old.orders).toEqual(run('ma-cross-strategy', HILL, CROSS).orders);
   });
 
   it('should trade with the money and at the costs set', () => {
@@ -248,14 +281,15 @@ describe('a classic strategy', () => {
 describe('the X48 strategy', () => {
   const settings = { fastLength: 1, slowLength: 3 };
 
-  it('should go long and short at the crossings, with the capital of the script', () => {
+  it('should go long and short at the crossings, with the capital of the others', () => {
     const { orders, result } = run('x48-strategy', HILL, settings);
     expect(describeOrders(orders)).toEqual([
       [5, 'Long'],
       [9, 'Short'],
     ]);
-    expect(orders[0].quantity).toBeCloseTo((200 * 0.15) / 12, 10);
-    expect(result?.capital).toBe(200);
+    expect(orders[0].quantity).toBeCloseTo((1_000_000 * 0.15) / 12, 10);
+    expect(result?.capital).toBe(1_000_000);
+    expect(result?.backtest.trades[0].costs).toBe(0);
   });
 
   it('should only sell what it holds in spot mode', () => {

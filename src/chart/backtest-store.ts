@@ -10,10 +10,13 @@ export interface StrategyResult {
   barsBefore: number;
   capital: number;
   currency: string;
+  firstOpen: number;
   /** The first bar of the period, unless there is none in it. */
   from?: number;
   /** Whether its prices fall as dividends are paid out, unless the chart adjusts them. */
   hasDividends: boolean;
+  /** Whether a first day is set. Without one the period is whatever the chart has loaded. */
+  hasStart: boolean;
   instanceId: string;
   lastClose: number;
   name: string;

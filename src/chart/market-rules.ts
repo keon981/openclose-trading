@@ -15,6 +15,23 @@ const TAIWAN_STOCK_STEPS = [
 const TAIWAN_FUND_STEPS = [{ from: 50, step: 0.05 }];
 const TAIWAN_LIMIT_PERCENT = 10;
 const TAIWAN_BOARD_LOT = 1000;
+/** What a point of a US futures contract is worth: the contract units CME Group publishes. */
+const US_POINT_VALUES: Record<string, number> = {
+  'BTC=F': 5,
+  'CL=F': 1000,
+  'ES=F': 50,
+  'GC=F': 100,
+  'HG=F': 25_000,
+  'M2K=F': 5,
+  'MES=F': 5,
+  'MNQ=F': 2,
+  'MYM=F': 0.5,
+  'NG=F': 10_000,
+  'NQ=F': 20,
+  'RTY=F': 50,
+  'SI=F': 5000,
+  'YM=F': 5,
+};
 
 /** The least a price can move by. */
 export const getPriceStep = (
@@ -51,12 +68,19 @@ const getTaiwanRules = (type: Instrument['type']): Partial<MarketConfig> => {
   }
 };
 
+/** Undefined for what is not a contract, and for one whose worth is not known here. */
+const getPointValue = (instrument: Instrument): number | undefined =>
+  instrument.market === 'taifex'
+    ? FUTURES_PRODUCTS[readFuturesSource(instrument).product].pointValue
+    : US_POINT_VALUES[instrument.id];
+
 /**
  * The rules the chart applies to a symbol. Only common stocks get daily limits: a fund may hold
  * foreign shares or leverage, and then the 10% does not apply.
  */
 export const getMarketConfig = (instrument: Instrument): MarketConfig => {
   const { currency, exchange, market, minTick, timeZone, type } = instrument;
+  const contractMultiplier = getPointValue(instrument);
   return {
     colorScheme: {
       ceiling: RISE_COLOR,
@@ -73,9 +97,7 @@ export const getMarketConfig = (instrument: Instrument): MarketConfig => {
     timeZone,
     type: type === 'crypto' || type === 'futures' ? type : 'stock',
     ...(market === 'tw' ? getTaiwanRules(type) : {}),
-    ...(market === 'taifex'
-      ? { contractMultiplier: FUTURES_PRODUCTS[readFuturesSource(instrument).product].pointValue }
-      : {}),
+    ...(contractMultiplier === undefined ? {} : { contractMultiplier }),
   };
 };
 

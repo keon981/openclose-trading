@@ -86,6 +86,17 @@ describe('getMarketConfig', () => {
     expect(getMarketConfig(TAIWAN_STOCK).contractMultiplier).toBeUndefined();
   });
 
+  it('should know what a point of the listed US futures is worth', () => {
+    const getWorth = (id: string): number | undefined =>
+      getMarketConfig({ ...TAIWAN_STOCK, currency: 'USD', id, market: 'futures', type: 'futures' })
+        .contractMultiplier;
+    const ids = ['BTC', 'CL', 'ES', 'GC', 'HG', 'NG', 'NQ', 'RTY', 'SI', 'YM'];
+    expect(ids.map((id) => getWorth(`${id}=F`))).toEqual([
+      5, 1000, 50, 100, 25_000, 10_000, 20, 50, 5000, 5,
+    ]);
+    expect(getWorth('ZC=F')).toBeUndefined();
+  });
+
   it('should read the decimals from the tick, however small', () => {
     expect(getMarketConfig(CRYPTO).pricePrecision).toBe(8);
     expect(getMarketConfig({ ...CRYPTO, minTick: 0.25 }).pricePrecision).toBe(2);

@@ -39,6 +39,8 @@ export interface AccountRules {
   feePercent: number;
   /** What a market or a stop order at a price loses on it. */
   getSlippage: (price: number) => number;
+  /** Whether purchases are taxed as sales are. */
+  isBuyTaxed?: boolean;
   /** What a move of one in price is worth for one unit. */
   pointValue: number;
   /** What an entry is for: percent of the capital, money, percent of the account by then, or units. */
@@ -160,7 +162,7 @@ class Broker {
   getEntryQuantity(price: number): number {
     const { capital, pointValue, size } = this.rules;
     const worth = this.getWorth(price);
-    if (worth <= 0) {
+    if (worth <= 0 || price <= 0) {
       return 0;
     }
     switch (size.unit) {
@@ -193,11 +195,17 @@ class Broker {
       const isBuy = enter.side === 'long';
       const opening = fill(isBuy, enter.note);
       const turned = this.open?.quantity ?? 0;
-      this.record(opening, { isBuy, isEntry: true, quantity: quantity + turned });
       if (this.open) {
         this.close(this.open, opening);
       }
-      this.enter(opening, quantity, enter.side);
+      // The trade just closed may have used up the account.
+      const isEntry = this.account > 0 && opening.price > 0;
+      if (isEntry || turned > 0) {
+        this.record(opening, { isBuy, isEntry, quantity: (isEntry ? quantity : 0) + turned });
+      }
+      if (isEntry) {
+        this.enter(opening, quantity, enter.side);
+      }
     }
   }
 
@@ -286,8 +294,9 @@ class Broker {
   }
 
   private getCosts(price: number, quantity: number, isBuy: boolean): number {
-    const { feePercent, pointValue, taxPercent } = this.rules;
-    return (price * quantity * pointValue * (feePercent + (isBuy ? 0 : taxPercent))) / 100;
+    const { feePercent, isBuyTaxed, pointValue, taxPercent } = this.rules;
+    const percent = feePercent + (isBuy && !isBuyTaxed ? 0 : taxPercent);
+    return (price * quantity * pointValue * percent) / 100;
   }
 
   private measureDrawdown(move: number): void {

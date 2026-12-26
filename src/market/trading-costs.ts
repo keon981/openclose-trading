@@ -1,6 +1,8 @@
 export interface TradingCosts {
   /** On every order, in percent of its value. */
   feePercent: number;
+  /** Whether purchases are taxed as sales are. */
+  isBuyTaxed?: boolean;
   /** On every sale besides, in percent of its value. */
   taxPercent: number;
 }
@@ -20,7 +22,7 @@ const TAIWAN_FUTURES_TAX = 0.002;
 /** Binance's spot fee for a regular account. */
 const CRYPTO_FEE = 0.1;
 
-/** What trading a symbol costs at the usual rates. */
+/** What trading a symbol costs at the usual rates. Brokers set their own fees on futures: none here. */
 export const getTradingCosts = ({ currency, type }: TradedSymbol): TradingCosts => {
   if (type === 'crypto') {
     return { feePercent: CRYPTO_FEE, taxPercent: 0 };
@@ -32,7 +34,7 @@ export const getTradingCosts = ({ currency, type }: TradedSymbol): TradingCosts 
     case 'etf':
       return { feePercent: TAIWAN_FEE, taxPercent: TAIWAN_FUND_TAX };
     case 'futures':
-      return { feePercent: TAIWAN_FUTURES_TAX, taxPercent: 0 };
+      return { feePercent: 0, isBuyTaxed: true, taxPercent: TAIWAN_FUTURES_TAX };
     case 'stock':
       return { feePercent: TAIWAN_FEE, taxPercent: TAIWAN_STOCK_TAX };
     default:

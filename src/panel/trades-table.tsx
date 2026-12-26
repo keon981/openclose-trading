@@ -18,11 +18,12 @@ const ROWS_AT_ONCE = 100;
 /** Prices run from small fractions to tens of thousands. */
 const price = new Intl.NumberFormat('zh-TW', { maximumSignificantDigits: 8 });
 
+/** The running total is of the closed trades, as the net profit is. */
 const listRows = (trades: Trade[]): { number: number; total: number; trade: Trade }[] => {
   let total = 0;
   return trades
     .map((trade, index) => {
-      total += trade.profit;
+      total += trade.exit ? trade.profit : 0;
       return { number: index + 1, total, trade };
     })
     .toReversed();
@@ -67,7 +68,7 @@ export function TradesTable({ onTimeOpen, result }: TradesTableProps) {
           <TableHead>數量</TableHead>
           <TableHead>損益（{currency}）</TableHead>
           <TableHead>損益 %</TableHead>
-          <TableHead>累計損益</TableHead>
+          <TableHead>累計損益（已平倉）</TableHead>
           <TableHead>途中最大獲利</TableHead>
           <TableHead>途中最大虧損</TableHead>
           <TableHead>手續費與稅</TableHead>

@@ -87,6 +87,7 @@ const SIZE_UNITS = {
   金額: 'cash',
   數量: 'units',
 } as const;
+const UNKNOWN_WORTH = '合約乘數不明，每點以 1 計';
 const COSTS = { custom: '自訂', market: '依市場', none: '不計' };
 
 interface PropertyDefaults {
@@ -108,15 +109,19 @@ export const PERIOD_INPUTS = {
  * are to be the strategy's own. Every trade is for the same share of what the account is worth by
  * then, unless it is set otherwise.
  */
-export const describeProperties = ({ capital, costs, feePercent }: PropertyDefaults) =>
+export const describeProperties = ({
+  capital = '1,000,000',
+  costs = COSTS.market,
+  feePercent = '0',
+}: Partial<PropertyDefaults> = {}) =>
   ({
     ...PERIOD_INPUTS,
     capital: { default: capital, kind: 'text', label: '初始資金' },
     tradeSize: { default: '15', kind: 'text', label: '每次下單' },
     tradeUnit: { default: '當前資金水位 %', label: '下單單位', options: Object.keys(SIZE_UNITS) },
     costs: { default: costs, label: '交易成本', options: Object.values(COSTS) },
-    feePercent: { default: feePercent, kind: 'text', label: '自訂：手續費 %（買賣都收）' },
-    taxPercent: { default: '0', kind: 'text', label: '自訂：交易稅 %（賣出收）' },
+    feePercent: { default: feePercent, kind: 'text', label: '手續費 %（自訂與期貨，買賣都收）' },
+    taxPercent: { default: '0', kind: 'text', label: '自訂：交易稅 %（賣出收，台指期買賣都收）' },
     slippage: { default: '0', kind: 'text', label: '滑價（檔）' },
   }) satisfies Inputs;
 
@@ -159,18 +164,24 @@ const readRules = (
   { capital, costs, feePercent, slippage, taxPercent, tradeSize, tradeUnit }: Properties,
   symbol: IndicatorConfig['symbol'],
 ): AccountRules => {
-  const custom = { feePercent: readAmount(feePercent), taxPercent: readAmount(taxPercent) };
+  const usual = getTradingCosts(symbol ?? {});
+  const fee = readAmount(feePercent);
+  const custom = { feePercent: fee, taxPercent: readAmount(taxPercent) };
   const free = { feePercent: 0, taxPercent: 0 };
   const steps = readAmount(slippage);
   return {
-    ...(costs === COSTS.market ? getTradingCosts(symbol ?? {}) : free),
+    ...(costs === COSTS.market ? usual : free),
+    // The market sets the tax on futures, but every broker its own fee.
+    ...(costs === COSTS.market && symbol?.type === 'futures' ? { feePercent: fee } : {}),
     ...(costs === COSTS.custom ? custom : {}),
+    isBuyTaxed: usual.isBuyTaxed,
     capital: readAmount(capital),
     getSlippage: (price) => (steps > 0 ? steps * getPriceStep(symbol, price) : 0),
     pointValue: symbol?.pointValue ?? 1,
     size: {
       amount: readAmount(tradeSize),
-      unit: SIZE_UNITS[tradeUnit as keyof typeof SIZE_UNITS],
+      // A layout may still hold a name the unit no longer goes by, such as 權益 %.
+      unit: SIZE_UNITS[tradeUnit as keyof typeof SIZE_UNITS] ?? 'percent',
     },
   };
 };
@@ -235,18 +246,21 @@ class StrategyIndicator extends IndicatorBase {
       (index, position) => decide(start + index, position),
       rules,
     );
+    const isWorthKnown = symbol.type !== 'futures' || symbol.pointValue !== undefined;
     const result: StrategyResult = {
       backtest,
       bars: period.length,
       barsBefore: start,
       capital: rules.capital,
       currency: symbol.currency ?? '',
+      firstOpen: period.at(0)?.open ?? 0,
       from: period.at(0)?.time,
       hasDividends: symbol.type === 'stock' || symbol.type === 'etf',
+      hasStart: !Number.isNaN(Date.parse(properties.startDate)),
       instanceId,
       lastClose: period.at(-1)?.close ?? 0,
       name: this.definition.name,
-      note,
+      note: isWorthKnown ? note : [note, UNKNOWN_WORTH].filter(Boolean).join('，'),
       symbol: symbol.symbol,
       timeframe: interval,
       timeZone: getCalendarZone(config),
