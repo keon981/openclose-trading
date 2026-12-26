@@ -1,7 +1,7 @@
 # Stage 6 — 重要不緊急迭代（比照 TradingView 第一版）
 
 - 階段：Stage 6
-- 狀態：規劃完成，待依序指派切片（`manage: gemini`；`review: grok + gemini`；`code: claude`）
+- 狀態：已完成（`6.1`–`6.5` 全數通過雙重審查、實跑終驗與 `vp run test:all`；`manage: gemini`；`review: grok + gemini`；`code: claude`）
 - 更新日期：2026-12-27
 - 整合目錄：`/Users/keon/Documents/llm/new-app`（分支 `develop`，基線 `b95ffcb`）
 - 開發工作樹：`/Users/keon/Documents/llm/new-app-stage-6`（分支 `feat/stage-6`）
@@ -169,7 +169,7 @@ Stage 6 承接使用者於 2026-12-27 確認的「重要不緊急」分類，並
 
 ## 全階段最終驗收
 
-- [ ] `vp run test:all` 全部通過（含新增測試）。
-- [ ] 每個切片皆經 `grok` 與 `gemini` 雙重獨立審查通過且已各自提交於 `feat/stage-6`。
-- [ ] 獨立工作樹瀏覽器實跑驗證通過（`^TWOII` 與細分類搜尋標籤、`TXF1!` `B-ADJ` 切換、回測設定取整與保證金選項、選股與籌碼頁無報錯）。
-- [ ] `git status` 與 `git diff` 確認未混入 `.env`／`.fubon/`／`.agents/`。
+- [x] `vp run test:all` 全部通過（含新增測試）。
+- [x] 每個切片皆經 `grok` 與 `gemini` 雙重獨立審查通過且已各自提交於 `feat/stage-6`。
+- [x] 獨立工作樹瀏覽器實跑驗證通過（`^TWOII` 與細分類搜尋標籤、`TXF1!` `B-ADJ` 切換、回測設定取整與保證金選項、選股與籌碼頁無報錯）。
+- [x] `git status` 與 `git diff` 確認未混入 `.env`／`.fubon/`／`.agents/`。
