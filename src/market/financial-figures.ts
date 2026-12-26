@@ -60,8 +60,9 @@ const READING_ORDER: Record<StatementKind, string[]> = {
   ],
 };
 
+/** By the size of what was before, so that a rise from a negative figure still reads as a rise. */
 const getGrowth = (now: number | null, before: number | null | undefined): number | null =>
-  now !== null && before ? (now / before - 1) * 100 : null;
+  now !== null && before ? ((now - before) / Math.abs(before)) * 100 : null;
 
 const getMonthBefore = (month: string, count: number): string => {
   const [year, number] = month.split('-').map(Number);
@@ -95,6 +96,14 @@ export const compareRevenues = (months: RevenueMonth[]): RevenueFigures[] => {
     };
   });
 };
+
+/** Whether a line is in dollars a share, and not an amount of the whole company. */
+export const isPerShare = ({ id, name }: Pick<StatementItem, 'id' | 'name'>): boolean =>
+  id === 'EPS' || name.includes('每股');
+
+/** The name of a line, with its unit when that is not the statement's. Some come with it already. */
+export const nameItem = (item: Pick<StatementItem, 'id' | 'name'>): string =>
+  isPerShare(item) && !item.name.endsWith('（元）') ? `${item.name}（元）` : item.name;
 
 /** The newest quarters of a statement, newest first, and the lines that say something in them. */
 export const arrangeStatement = (

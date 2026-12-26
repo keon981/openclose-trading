@@ -2,11 +2,14 @@ import type { IndicatorConfig, IndicatorPluginHost } from '@tradecanvas/chart';
 
 interface LoadedDays<Day> {
   days: Day[];
-  loadedAt: number;
+  /** When to ask for them again. */
+  staleAt: number;
 }
 
 /** The day's reports come out one after another through the evening. */
 const STALE_AFTER = 10 * 60_000;
+/** After a failure. Each answer has the indicators read again, so asking at once would never end. */
+const RETRY_AFTER = 30_000;
 
 /** Gets an indicator what is only known day by day, and has it calculated again once that is in. */
 export class DayLoader<Day> {
@@ -28,7 +31,7 @@ export class DayLoader<Day> {
     const readers = this.readers.get(key) ?? new Map<string, IndicatorConfig>();
     this.readers.set(key, readers.set(config.instanceId, config));
     const known = this.loaded.get(key);
-    if (known && Date.now() - known.loadedAt < STALE_AFTER) {
+    if (known && Date.now() < known.staleAt) {
       return known.days;
     }
     const waiting = this.loading.get(key);
@@ -51,13 +54,14 @@ export class DayLoader<Day> {
   }
 
   private async load(key: string): Promise<void> {
-    let days = this.loaded.get(key)?.days ?? [];
     try {
-      days = await this.fetchDays(key);
+      const days = await this.fetchDays(key);
+      this.loaded.set(key, { days, staleAt: Date.now() + STALE_AFTER });
     } catch (error) {
       console.error(`The days of ${key} failed:`, error);
+      const days = this.loaded.get(key)?.days ?? [];
+      this.loaded.set(key, { days, staleAt: Date.now() + RETRY_AFTER });
     }
-    this.loaded.set(key, { days, loadedAt: Date.now() });
     const waiting = this.loading.get(key) ?? [];
     this.loading.delete(key);
     for (const config of waiting) {

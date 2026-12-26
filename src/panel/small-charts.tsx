@@ -1,11 +1,11 @@
 import { BarChart, EquityCurveChart, type Theme } from '@tradecanvas/chart';
 import type { ReactNode } from 'react';
 import { FALL_COLOR, RISE_COLOR } from '../chart/theme.ts';
-import { formatNumber, formatSigned } from './figures.ts';
+import { formatBarDate, formatNumber, formatSigned } from './figures.ts';
 import { FinanceChart } from './finance-chart.tsx';
 
 export interface DatedValue {
-  /** As `2026-12-24`. */
+  /** As `2026-12-24`, or `2026-12` for a month. */
   date: string;
   value: number;
 }
@@ -24,13 +24,13 @@ export function SmallChart({ children, title }: { children: ReactNode; title: st
   );
 }
 
-/** Bars above and below zero, one a day. */
+/** Bars above and below zero, one a day or a month. */
 export function SignedBars({ name, points, theme }: SeriesProps & { name: string }) {
   return (
     <FinanceChart
       create={(container) =>
         new BarChart(container, {
-          categories: points.map(({ date }) => date.slice(5).replace('-', '/')),
+          categories: points.map(({ date }) => formatBarDate(date)),
           colorBySign: { negative: FALL_COLOR, positive: RISE_COLOR },
           legend: false,
           locale: 'zh-TW',

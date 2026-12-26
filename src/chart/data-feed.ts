@@ -42,10 +42,13 @@ export interface MarketFeed extends DataFeed {
   /** Tells the charts that the server is out of reach: they load again until it answers. */
   reportOutage(): void;
   /** Whether the prices of Taiwan's stocks come as they are made. */
-  setLive(isLive: boolean): void;
+  setLive(state: LiveState): void;
   /** Brings the forming bar of the charts on `symbol` up to date with a new price. */
   showQuote(symbol: string, quote: DayQuote): Promise<void>;
 }
+
+/** Prices are `starting` to be live until the server says that they are. */
+export type LiveState = 'off' | 'on' | 'starting';
 
 /** The newest bar the server gave, with where it is from. */
 interface NewestBar {
@@ -270,9 +273,12 @@ export const createDataFeed = (): MarketFeed => {
       }));
     },
     setLive(next) {
-      isLive = next;
-      // Those of Taiwan's stocks come from another source from here on.
-      quotes.clear();
+      isLive = next === 'on';
+      if (!isLive) {
+        // Those of Taiwan's stocks come from another source from here on. The first live ones are in
+        // before the server's word is, and a closed market sends no more: `on` has to keep them.
+        quotes.clear();
+      }
       for (const { info, instrument } of infos.values()) {
         showDelay(info, instrument);
       }

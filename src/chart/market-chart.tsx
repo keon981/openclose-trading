@@ -4,6 +4,7 @@ import type { Quote } from '../fate/views.ts';
 import { MarketPanel } from '../panel/market-panel.tsx';
 import type { StoredLayoutSummary } from '../rpc/personal-data.ts';
 import { BacktestStore } from './backtest-store.ts';
+import type { LiveState } from './data-feed.ts';
 import { LiveRefusal } from './live-refusal.tsx';
 import { createMarketWidget, type MarketWidget } from './market-widget.ts';
 import { QuoteBridge } from './quote-bridge.tsx';
@@ -32,7 +33,7 @@ export function MarketChart({ lastLayout, lists, onListsChange }: MarketChartPro
   const [symbol, setSymbol] = useState(start.symbol);
   const [listed, setListed] = useState(start.activeList.symbols);
   const [theme, setTheme] = useState(start.theme);
-  const [isLive, setIsLive] = useState(false);
+  const [live, setLive] = useState<LiveState>('off');
   const [refusal, setRefusal] = useState<string>();
   const symbols = useMemo(() => [...new Set([symbol, ...listed])], [listed, symbol]);
 
@@ -54,7 +55,7 @@ export function MarketChart({ lastLayout, lists, onListsChange }: MarketChartPro
         setListed(next.find(({ id }) => id === activeId)?.symbols ?? []);
         onListsChange(next);
       },
-      onLiveToggle: () => setIsLive((current) => !current),
+      onLiveToggle: () => setLive((current) => (current === 'off' ? 'starting' : 'off')),
       onSymbolChange: setSymbol,
       onThemeChange: setTheme,
     });
@@ -65,16 +66,20 @@ export function MarketChart({ lastLayout, lists, onListsChange }: MarketChartPro
     };
   }, [backtests, onListsChange, start]);
 
-  const isLiveShown = useRef(false);
+  const shownLive = useRef<LiveState>('off');
   useEffect(() => {
-    if (isLiveShown.current !== isLive) {
-      isLiveShown.current = isLive;
-      widget.current?.setLive(isLive);
+    if (shownLive.current !== live) {
+      shownLive.current = live;
+      widget.current?.setLive(live);
     }
-  }, [isLive]);
+  }, [live]);
 
+  const confirmLive = useCallback(
+    () => setLive((current) => (current === 'starting' ? 'on' : current)),
+    [],
+  );
   const refuseLive = useCallback((reason: string) => {
-    setIsLive(false);
+    setLive('off');
     setRefusal(reason);
   }, []);
   const reportOutage = useCallback(() => widget.current?.reportOutage(), []);
@@ -95,7 +100,8 @@ export function MarketChart({ lastLayout, lists, onListsChange }: MarketChartPro
         theme={theme}
       />
       <QuoteBridge
-        isLive={isLive}
+        isLive={live !== 'off'}
+        onLiveConfirm={confirmLive}
         onLiveRefuse={refuseLive}
         onOutage={reportOutage}
         onQuote={showQuote}

@@ -8,6 +8,8 @@ import { unwrap } from '../rpc/envelope.ts';
 interface QuoteBridgeProps {
   /** Whether the stocks of Taiwan are to be live. */
   isLive: boolean;
+  /** The server keeps them live. */
+  onLiveConfirm: () => void;
   /** The server cannot keep them live. */
   onLiveRefuse: (reason: string) => void;
   onOutage: () => void;
@@ -65,6 +67,7 @@ function WatchlistNames({ items }: { items: SymbolMatch[] }) {
 /** Has the server poll `symbols` and hands every price it pushes to `onQuote`. */
 export function QuoteBridge({
   isLive,
+  onLiveConfirm,
   onLiveRefuse,
   onOutage,
   onQuote,
@@ -83,10 +86,13 @@ export function QuoteBridge({
         const known = unwrap(await fetch('/api/watch-quotes', { body, method: 'POST' }));
         isOpening.current = false;
         if (isCurrent) {
-          isLiveKnown.current = isLive;
+          // Turned down, the server only tries again when told to start.
+          isLiveKnown.current = isLive && !known.refusal;
           setItems(known.items);
           if (known.refusal) {
             onLiveRefuse(known.refusal);
+          } else if (isLive) {
+            onLiveConfirm();
           }
         }
       } catch (error) {
@@ -102,7 +108,7 @@ export function QuoteBridge({
       isCurrent = false;
       clearInterval(timer);
     };
-  }, [isLive, onLiveRefuse, onOutage, symbols]);
+  }, [isLive, onLiveConfirm, onLiveRefuse, onOutage, symbols]);
 
   return (
     <>

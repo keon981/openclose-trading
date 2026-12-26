@@ -23,7 +23,11 @@ export const useRequest = <Value>(
   useEffect(() => {
     const controller = new AbortController();
     start(controller.signal).then(
-      (data) => setSettled({ data, key }),
+      (data) => {
+        if (!controller.signal.aborted) {
+          setSettled({ data, key });
+        }
+      },
       (error: unknown) => {
         if (!controller.signal.aborted) {
           setSettled({ error, key });

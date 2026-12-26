@@ -1,8 +1,9 @@
 import { RefreshCwIcon } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button } from '#components/ui/button';
 
 interface RefetchButtonProps {
+  /** Not called once the button is gone: another stock or report may be in its place. */
   onDone?: () => void;
   /** Gets everything again from its source. */
   refetch: () => Promise<void>;
@@ -12,13 +13,23 @@ interface RefetchButtonProps {
 export function RefetchButton({ onDone, refetch }: RefetchButtonProps) {
   const [isBusy, setIsBusy] = useState(false);
   const [failure, setFailure] = useState('');
+  const isShown = useRef(false);
+
+  useEffect(() => {
+    isShown.current = true;
+    return () => {
+      isShown.current = false;
+    };
+  }, []);
 
   const start = async (): Promise<void> => {
     setIsBusy(true);
     setFailure('');
     try {
       await refetch();
-      onDone?.();
+      if (isShown.current) {
+        onDone?.();
+      }
     } catch (error) {
       setFailure(error instanceof Error ? error.message : '重新抓取失敗');
     } finally {

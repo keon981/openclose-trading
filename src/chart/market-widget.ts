@@ -13,7 +13,7 @@ import { addBacktestTab } from './backtest-tab.ts';
 import type { ChartContext } from './chart-context.ts';
 import { readNotes, writeNotes } from './chart-notes.ts';
 import { createChipIndicators } from './chip-indicators.ts';
-import { createDataFeed, type MarketFeed } from './data-feed.ts';
+import { createDataFeed, type LiveState, type MarketFeed } from './data-feed.ts';
 import { syncEvents } from './event-marks.ts';
 import { followInstrument } from './follow-instrument.ts';
 import { kdIndicator } from './kd-indicator.ts';
@@ -53,7 +53,7 @@ export interface MarketWidget {
   /** Tells the chart that the server is out of reach. */
   reportOutage: () => void;
   /** Shows whether the stocks of Taiwan are live. */
-  setLive: (isLive: boolean) => void;
+  setLive: (state: LiveState) => void;
   /** Scrolls the chart to a time. */
   showTime: (time: number) => void;
   showQuote: (quote: Quote) => void;

@@ -28,6 +28,10 @@ export const formatAmount = (value: number | null): string =>
 export const formatSignedAmount = (value: number | null): string =>
   value === null ? NOTHING : signedAmount.format(value);
 
+/** Under a bar: a day goes without its year, a month (`2026-09`) keeps it, as years of them show. */
+export const formatBarDate = (date: string): string =>
+  (date.length > 7 ? date.slice(5) : date).replace('-', '/');
+
 /** The colour of a figure that says up or down: red rises, green falls. */
 export const getTone = (value: number | null | undefined): string => {
   if (!value) {

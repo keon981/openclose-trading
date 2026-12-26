@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from 'vite-plus/test';
-import { arrangeStatement, compareRevenues } from '../../market/financial-figures.ts';
+import {
+  arrangeStatement,
+  compareRevenues,
+  isPerShare,
+  nameItem,
+} from '../../market/financial-figures.ts';
 import {
   readStatementItems,
   type StatementItem,
@@ -87,6 +92,21 @@ describe('compareRevenues', () => {
     expect(last.yearGrowth).toBeCloseTo(20);
   });
 
+  it('should keep the sign of a change from a negative month', () => {
+    const [, rise, fall] = compareRevenues([
+      { month: '2026-02', revenue: -100 },
+      { month: '2026-03', revenue: 50 },
+      { month: '2026-04', revenue: -25 },
+    ]);
+    expect(rise.monthGrowth).toBeCloseTo(150);
+    expect(fall.monthGrowth).toBeCloseTo(-150);
+    const [, worse] = compareRevenues([
+      { month: '2026-02', revenue: -100 },
+      { month: '2026-03', revenue: -150 },
+    ]);
+    expect(worse.monthGrowth).toBeCloseTo(-50);
+  });
+
   it('should not compare with a month it does not know', () => {
     expect(compareRevenues([{ month: '2026-03', revenue: 5 }])).toEqual([
       {
@@ -98,5 +118,27 @@ describe('compareRevenues', () => {
         yearGrowth: null,
       },
     ]);
+  });
+});
+
+describe('isPerShare', () => {
+  it('should tell the lines in dollars a share from the amounts', () => {
+    expect(isPerShare({ id: 'EPS', name: '基本每股盈餘' })).toBe(true);
+    expect(isPerShare({ id: 'DilutedEPS', name: '稀釋每股盈餘' })).toBe(true);
+    expect(isPerShare({ id: 'Revenue', name: '營業收入' })).toBe(false);
+    expect(
+      isPerShare({
+        id: 'EffectOfExchangeRateChangesOnCashAndCashEquivalents',
+        name: '匯率變動對現金及約當現金之影響',
+      }),
+    ).toBe(false);
+  });
+});
+
+describe('nameItem', () => {
+  it('should give the unit of a line in dollars a share once', () => {
+    expect(nameItem({ id: 'EPS', name: '基本每股盈餘' })).toBe('基本每股盈餘（元）');
+    expect(nameItem({ id: 'EPS', name: '基本每股盈餘（元）' })).toBe('基本每股盈餘（元）');
+    expect(nameItem({ id: 'Revenue', name: '營業收入' })).toBe('營業收入');
   });
 });

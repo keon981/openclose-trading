@@ -53,7 +53,7 @@ const countLoads = (): number =>
 const open = async (instrument: Instrument, timeframe: '1d' | '30m', isLive = false) => {
   answer.instrument = instrument;
   const feed = createDataFeed();
-  feed.setLive(isLive);
+  feed.setLive(isLive ? 'on' : 'off');
   const series = { symbol: instrument.id, timeframe } as const;
   await feed.getBars({ ...series, countBack: 10, signal: new AbortController().signal });
   const bar = vi.fn<(bar: Bar, closed: boolean) => void>();
@@ -87,6 +87,20 @@ it('should move the day of a live stock by its quotes alone', async () => {
     [13, Date.UTC(2026, 11, 24)],
   ]);
   expect(countLoads()).toBe(0);
+});
+
+it('should show the price that came in before the server said that it was live', async () => {
+  answer.bars = [toBar(Date.UTC(2026, 11, 23))];
+  const { bar, feed } = await open(STOCK, '1d');
+  feed.setLive('starting');
+  await feed.showQuote('2330', toQuote(at('2026-12-24T10:00'), 12));
+  expect(bar).not.toHaveBeenCalled();
+  feed.setLive('on');
+  // The chart loads again and takes up the newest price.
+  const series = { symbol: '2330', timeframe: '1d' } as const;
+  feed.subscribeBars(series, { bar, connection: vi.fn<() => void>() } as never);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(bar.mock.calls.map(([{ close }]) => close)).toEqual([12]);
 });
 
 it('should ask for the bars once a minute at most, and move the last one in between', async () => {

@@ -2,7 +2,12 @@ import { useState } from 'react';
 import { fetch } from 'void/client';
 import { TableBody, TableCell, TableHead, TableHeader, TableRow } from '#components/ui/table';
 import { ToggleGroup, ToggleGroupItem } from '#components/ui/toggle-group';
-import { arrangeStatement, compareRevenues } from '../market/financial-figures.ts';
+import {
+  arrangeStatement,
+  compareRevenues,
+  isPerShare,
+  nameItem,
+} from '../market/financial-figures.ts';
 import type { TaiwanDividendRow } from '../market/taiwan-dividends.ts';
 import type {
   RevenueMonth,
@@ -38,9 +43,6 @@ const TABLE_MONTHS = 120;
 const QUARTERS = 12;
 const HUNDRED_MILLION = 100_000_000;
 const MILLION = 1_000_000;
-
-/** The only line that is not an amount of the whole company. */
-const PER_SHARE = 'EPS';
 
 const refetch = async (symbol: string, kind: FundamentalKind): Promise<void> => {
   unwrap(await fetch('/api/refetch-fundamentals', { body: { kind, symbol }, method: 'POST' }));
@@ -233,8 +235,12 @@ const PERIOD_NOTES: Record<StatementKind, string> = {
 const describeQuarter = (date: string): string =>
   `${date.slice(0, 4)} Q${Math.ceil(Number(date.slice(5, 7)) / 3)}`;
 
-const formatItem = (id: string, value: number | undefined): string =>
-  formatNumber(value === undefined || id === PER_SHARE ? value : Math.round(value / MILLION));
+const formatItem = (item: StatementItem, quarter: string): string => {
+  const value = item.values[quarter];
+  return formatNumber(
+    value === undefined || isPerShare(item) ? value : Math.round(value / MILLION),
+  );
+};
 
 function StatementView({ kind, symbol }: { kind: StatementKind; symbol: string }) {
   return (
@@ -257,11 +263,11 @@ function StatementView({ kind, symbol }: { kind: StatementKind; symbol: string }
               </TableRow>
             </TableHeader>
             <TableBody>
-              {items.map(({ id, name, values }) => (
-                <TableRow key={id}>
-                  <TableCell>{id === PER_SHARE ? `${name}（元）` : name}</TableCell>
+              {items.map((item) => (
+                <TableRow key={item.id}>
+                  <TableCell>{nameItem(item)}</TableCell>
                   {quarters.map((quarter) => (
-                    <TableCell key={quarter}>{formatItem(id, values[quarter])}</TableCell>
+                    <TableCell key={quarter}>{formatItem(item, quarter)}</TableCell>
                   ))}
                 </TableRow>
               ))}
@@ -361,6 +367,7 @@ export function FundamentalsPanel({ symbol, theme }: TabProps) {
           ))}
         </ToggleGroup>
         <RefetchButton
+          key={`${symbol}|${kind}`}
           onDone={() => setVersion((current) => current + 1)}
           refetch={() => refetch(symbol, kind)}
         />
