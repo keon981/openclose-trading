@@ -11,10 +11,11 @@ import {
 } from '#components/ui/select';
 import { Spinner } from '#components/ui/spinner';
 import { ToggleGroup, ToggleGroupItem } from '#components/ui/toggle-group';
-import { isAdjusted } from '../chart/adjustment-switch.ts';
+import { isAdjusted, isFuturesAdjusted } from '../chart/adjustment-switch.ts';
 import { isIntraday } from '../market/bars.ts';
 import type { StrategyResult } from '../chart/backtest-store.ts';
 import { STRATEGIES } from '../chart/strategies.ts';
+import { isTaiwanFutures } from '../market/taiwan-futures.ts';
 import { BacktestReport } from './backtest-report.tsx';
 import { formatNumber } from './figures.ts';
 import type { TabProps } from './market-panel.tsx';
@@ -82,10 +83,8 @@ function StrategySelect({
 }
 
 /** What the results are of. */
-const describeSpan = (
-  { bars, barsBefore, currency, from, hasDividends, note, timeframe, timeZone, to }: StrategyResult,
-  isLoading: boolean,
-): string => {
+const describeSpan = (result: StrategyResult, isLoading: boolean): string => {
+  const { bars, barsBefore, currency, from, hasDividends, note, timeframe, timeZone, to } = result;
   const format = new Intl.DateTimeFormat('zh-TW', { dateStyle: 'short', timeZone });
   // Bars of a Taiwan stock within the day are never adjusted.
   const isShownAdjusted = isAdjusted() && !(currency === 'TWD' && isIntraday(timeframe));
@@ -95,6 +94,9 @@ const describeSpan = (
     timeframe,
     ...(bars > 0 ? [days, `${formatNumber(bars)} 根 K 線`] : ['回測區間裡沒有 K 線']),
     ...(hasDividends ? [isShownAdjusted ? '已還原除權息' : '未還原除權息'] : []),
+    ...(isTaiwanFutures(result.symbol)
+      ? [isFuturesAdjusted() ? '已調整換月價差（B-ADJ）' : '未調整換月價差']
+      : []),
     ...(note ? [note] : []),
   ].join('，');
 };

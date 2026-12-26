@@ -1,10 +1,14 @@
 import { describe, expect, it } from 'vite-plus/test';
 import {
+  adjustFuturesRollover,
   getFuturesQuote,
   isBeforeOpening,
+  isTaiwanFutures,
   readFuturesSource,
   TAIWAN_FUTURES,
+  type ContractEnd,
   type ContractSession,
+  type NearestSession,
 } from '../../market/taiwan-futures.ts';
 
 const DAY: ContractSession = {
@@ -52,6 +56,92 @@ describe('TAIWAN_FUTURES', () => {
     expect(new Set(TAIWAN_FUTURES.map((item) => readFuturesSource(item).product))).toEqual(
       new Set(['MTX', 'TE', 'TF', 'TMF', 'TX']),
     );
+  });
+});
+
+describe('isTaiwanFutures', () => {
+  it('should know the futures of Taiwan from the rest', () => {
+    expect(['TXF1!', 'TXFD1!', '2330', 'ES=F'].map(isTaiwanFutures)).toEqual([
+      true,
+      true,
+      false,
+      false,
+    ]);
+  });
+});
+
+describe('adjustFuturesRollover', () => {
+  const toSession = (date: string, contract: string, price: number): NearestSession => ({
+    close: price,
+    contract,
+    date,
+    high: price + 5,
+    low: price - 5,
+    open: price - 1,
+    volume: 100,
+  });
+  const toEnd = (
+    date: string,
+    contract: string,
+    close: number,
+    settlement: number | null = null,
+  ): ContractEnd => ({ close, contract, date, settlement });
+  const getCloses = (sessions: NearestSession[]): number[] => sessions.map(({ close }) => close);
+
+  const SESSIONS = [
+    toSession('2026-10-21', '202610', 100),
+    toSession('2026-10-22', '202611', 112),
+    toSession('2026-11-18', '202611', 120),
+    // The night of a day comes before it, and is of the new contract already.
+    toSession('2026-11-19', '202612', 118),
+    toSession('2026-11-19', '202612', 119),
+  ];
+  const ENDS = [
+    toEnd('2026-10-21', '202610', 100),
+    toEnd('2026-10-21', '202611', 110),
+    toEnd('2026-11-18', '202611', 120),
+    toEnd('2026-11-18', '202612', 117),
+  ];
+
+  it('should keep the newest contract, and add up the gaps from there on back', () => {
+    const adjusted = adjustFuturesRollover(SESSIONS, ENDS);
+    expect(getCloses(adjusted)).toEqual([107, 109, 117, 118, 119]);
+    expect(adjusted[0]).toEqual({
+      ...SESSIONS[0],
+      close: 107,
+      high: 112,
+      low: 102,
+      open: 106,
+    });
+    expect(adjusted.slice(3)).toEqual(SESSIONS.slice(3));
+  });
+
+  it('should make up no gap where the new contract has no price on the day before', () => {
+    const ends = ENDS.filter(({ contract, date }) => date !== '2026-11-18' || contract < '202612');
+    expect(getCloses(adjustFuturesRollover(SESSIONS, ends))).toEqual([110, 112, 120, 118, 119]);
+  });
+
+  it('should compare settlement prices only when both contracts have one', () => {
+    const pair = SESSIONS.slice(2, 4);
+    const read = (last: number | null): number =>
+      adjustFuturesRollover(pair, [
+        toEnd('2026-11-18', '202611', 120, last),
+        toEnd('2026-11-18', '202612', 117, 119),
+      ])[0].close;
+    // An expired contract has none: less its close, that of the other would make a gap of -1.
+    expect(read(null)).toBe(117);
+    expect(read(121)).toBe(118);
+  });
+
+  it('should leave no trace of adding fractions', () => {
+    const sessions = [toSession('2026-11-18', '202611', 0.1), SESSIONS[3]];
+    const ends = [toEnd('2026-11-18', '202611', 0.1), toEnd('2026-11-18', '202612', 0.3)];
+    expect(adjustFuturesRollover(sessions, ends)[0].close).toBe(0.3);
+  });
+
+  it('should have nothing to do without a change of contract', () => {
+    expect(adjustFuturesRollover([], [])).toEqual([]);
+    expect(adjustFuturesRollover(SESSIONS.slice(1, 3), ENDS)).toEqual(SESSIONS.slice(1, 3));
   });
 });
 

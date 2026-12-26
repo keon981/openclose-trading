@@ -3,16 +3,15 @@ import { futuresPrice } from '../../db/schema.ts';
 import { mergeBars, startOfPeriod } from '../market/bars.ts';
 import { isTaiwanFuturesClosed } from '../market/sessions.ts';
 import {
+  adjustFuturesRollover,
   getFuturesQuote,
   readFuturesSource,
+  type ContractEnd,
   type ContractSession,
+  type NearestSession,
 } from '../market/taiwan-futures.ts';
 import type { Bar, BarsQuery, Instrument, QuoteSnapshot, Timeframe } from '../market/types.ts';
 import { queryRows } from './query.ts';
-
-interface SessionPrices extends Omit<Bar, 'time'> {
-  date: string;
-}
 
 const UNITS: Partial<Record<Timeframe, 'day' | 'month' | 'week'>> = {
   '1M': 'month',
@@ -30,14 +29,31 @@ const describeSource = (instrument: Instrument) => {
   return { isWanted, nearest, product };
 };
 
+/** What both contracts ended at on the last day before each change from one to the next. */
+const loadRolloverEnds = async (instrument: Instrument): Promise<ContractEnd[]> => {
+  const { nearest, product } = describeSource(instrument);
+  return queryRows<ContractEnd>(sql`
+    with change as (
+      select date, contract as last, lead(contract) over (order by date) as next
+      from (${nearest}) as nearest
+    )
+    select price.date::text as date, contract, close, settlement
+    from ${futuresPrice} as price
+    join change on change.date = price.date and contract in (last, next)
+    where product = ${product} and session = 'day' and last <> next
+  `);
+};
+
 /**
  * Bars of whichever contract settles next on each day, the night session first. The exchange
- * reports by session, so there are none shorter than a day.
+ * reports by session, so there are none shorter than a day. Adjusted before they are put together,
+ * as a week or a month can have two contracts in it.
  */
 export const loadFuturesBars = async ({
   before = Infinity,
   countBack,
   instrument,
+  isAdjusted,
   timeframe,
 }: BarsQuery): Promise<Bar[]> => {
   const unit = UNITS[timeframe];
@@ -45,16 +61,23 @@ export const loadFuturesBars = async ({
     return [];
   }
   const { isWanted, nearest } = describeSource(instrument);
-  const sessions = await queryRows<SessionPrices>(sql`
-    select date::text as date, open, high, low, close, volume
+  const sessions = await queryRows<NearestSession>(sql`
+    select date::text as date, contract, open, high, low, close, volume
     from ${futuresPrice}
     join (${nearest}) as nearest using (date, contract)
     where ${isWanted}
     order by date, session desc
   `);
-  const bars = sessions.map(({ date, ...prices }) => ({
-    ...prices,
+  const shown = isAdjusted
+    ? adjustFuturesRollover(sessions, await loadRolloverEnds(instrument))
+    : sessions;
+  const bars = shown.map(({ close, date, high, low, open, volume }) => ({
+    close,
+    high,
+    low,
+    open,
     time: startOfPeriod(Date.parse(date), unit),
+    volume,
   }));
   return mergeBars(bars)
     .filter(({ time }) => time < before)

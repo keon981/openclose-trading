@@ -3,6 +3,7 @@ import { fetch } from 'void/client';
 import { isIntraday, startOfPeriod } from '../market/bars.ts';
 import { formLiveBar, type DayQuote } from '../market/daily-series.ts';
 import { getTradingDate } from '../market/sessions.ts';
+import { isTaiwanFutures } from '../market/taiwan-futures.ts';
 import {
   TIMEFRAMES,
   type Bar,
@@ -13,7 +14,7 @@ import {
   type Timeframe,
 } from '../market/types.ts';
 import { unwrap } from '../rpc/envelope.ts';
-import { canAdjust, isAdjusted } from './adjustment-switch.ts';
+import { canAdjust, isAdjusted, isFuturesAdjusted } from './adjustment-switch.ts';
 import { toSymbolInfo } from './market-rules.ts';
 
 interface BarsRange extends BarsSubscription {
@@ -98,7 +99,7 @@ const fetchBars = async ({ signal, ...query }: BarsRange): Promise<SourcedBars> 
     await fetch('/api/get-bars', {
       query: {
         ...query,
-        isAdjusted: String(isAdjusted()),
+        isAdjusted: String(isTaiwanFutures(query.symbol) ? isFuturesAdjusted() : isAdjusted()),
         timeframe: query.timeframe as Timeframe,
       },
       signal,

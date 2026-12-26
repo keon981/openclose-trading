@@ -47,9 +47,12 @@ const loadTaiwanDays = async (query: BarsQuery): Promise<SourcedBars> => {
 export const loadBars = async (query: BarsQuery): Promise<SourcedBars> => {
   const { before, countBack, instrument, timeframe } = query;
   const { id, market } = instrument;
-  // Within the day a Taiwan stock is shown as it traded: no source adjusts those bars.
+  // Futures are adjusted for the change of contracts, and the rest for dividends. Within the day a
+  // Taiwan stock is shown as it traded: no source adjusts those bars.
   const isAdjusted =
-    query.isAdjusted && paysDividends(instrument) && !(market === 'tw' && isIntraday(timeframe));
+    query.isAdjusted &&
+    (market === 'taifex' ||
+      (paysDividends(instrument) && !(market === 'tw' && isIntraday(timeframe))));
   if (market === 'tw' && timeframe === '1d') {
     return loadTaiwanDays({ ...query, isAdjusted });
   }

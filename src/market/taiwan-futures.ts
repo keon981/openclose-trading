@@ -31,6 +31,20 @@ export interface ContractSession extends Omit<Bar, 'time'> {
   settlement: number | null;
 }
 
+/** The prices of one session of the contract that was the nearest by then. */
+export interface NearestSession extends Omit<Bar, 'time'> {
+  contract: string;
+  date: string;
+}
+
+/** What a contract ended its day session at. */
+export interface ContractEnd {
+  close: number;
+  contract: string;
+  date: string;
+  settlement: number | null;
+}
+
 const DAY = 24 * 60 * 60_000;
 const DAY_SESSION = ':day';
 
@@ -66,6 +80,59 @@ export const TAIWAN_FUTURES: Instrument[] = FUTURES_PRODUCT_CODES.flatMap((produ
     },
   ];
 });
+
+const FUTURES_IDS = new Set(TAIWAN_FUTURES.map(({ id }) => id));
+
+/** Whether a symbol goes from one contract to the next on Taiwan's futures exchange. */
+export const isTaiwanFutures = (symbol: string): boolean => FUTURES_IDS.has(symbol);
+
+/**
+ * How much more the `next` contract was worth than `last` at the end of the same day; 0 when one of
+ * them has no price then. Both settlement prices, or both closes, as a contract has no settlement
+ * price on the day it expires: one of each would add what the two are apart by themselves.
+ */
+const getRolloverGap = (last: ContractEnd | undefined, next: ContractEnd | undefined): number => {
+  if (!last || !next) {
+    return 0;
+  }
+  return last.settlement !== null && next.settlement !== null
+    ? next.settlement - last.settlement
+    : next.close - last.close;
+};
+
+/**
+ * Takes the difference between two contracts out of the prices before each change from one to the
+ * next, as TradingView's B-ADJ does: the newest contract keeps its prices, and all before it are
+ * moved by the same number of points. `sessions` run from the oldest on; `ends` are of both contracts
+ * on the last day of each.
+ */
+export const adjustFuturesRollover = (
+  sessions: NearestSession[],
+  ends: ContractEnd[],
+): NearestSession[] => {
+  const known = new Map(ends.map((end) => [`${end.date}|${end.contract}`, end]));
+  let next = sessions.at(-1)?.contract;
+  let gap = 0;
+  // Without the traces that adding fractions leaves.
+  const move = (price: number): number => Math.round((price + gap) * 100) / 100;
+  return sessions
+    .toReversed()
+    .map((session) => {
+      const { close, contract, date, high, low, open } = session;
+      if (contract !== next) {
+        gap += getRolloverGap(known.get(`${date}|${contract}`), known.get(`${date}|${next}`));
+        next = contract;
+      }
+      return {
+        ...session,
+        close: move(close),
+        high: move(high),
+        low: move(low),
+        open: move(open),
+      };
+    })
+    .toReversed();
+};
 
 /**
  * Whether the market has yet to open for the newest day with prices, which says nothing of the hours

@@ -1,9 +1,10 @@
 import { expect, it, vi } from 'vite-plus/test';
-import type { Bar, Instrument } from '../../market/types.ts';
+import type { Bar, BarsQuery, Instrument } from '../../market/types.ts';
 
-const { fetchYahooBars, loadBrokerBars } = vi.hoisted(() => ({
+const { fetchYahooBars, loadBrokerBars, loadFuturesBars } = vi.hoisted(() => ({
   fetchYahooBars: vi.fn<() => Promise<Bar[]>>(),
   loadBrokerBars: vi.fn<() => Promise<Bar[]>>(),
+  loadFuturesBars: vi.fn<(query: BarsQuery) => Promise<Bar[]>>(),
 }));
 vi.mock('../../../durable-objects/bar-retry.ts', () => ({ BarRetry: {} }));
 vi.mock('../../market/brokers.ts', () => ({
@@ -11,9 +12,11 @@ vi.mock('../../market/brokers.ts', () => ({
 }));
 vi.mock('../../market/yahoo.ts', () => ({ createYahooClient: () => ({}), fetchYahooBars }));
 vi.mock('../../server/broker-bars.ts', () => ({ loadBrokerBars }));
-vi.mock('../../server/collection/derivative-jobs.ts', () => ({}));
+vi.mock('../../server/collection/derivative-jobs.ts', () => ({
+  catchUpDerivatives: async () => false,
+}));
 vi.mock('../../server/daily-bars.ts', () => ({}));
-vi.mock('../../server/futures.ts', () => ({}));
+vi.mock('../../server/futures.ts', () => ({ loadFuturesBars }));
 
 const { loadBars } = await import('../../server/bars.ts');
 
@@ -48,3 +51,11 @@ it.each(['1w', '1M'] as const)(
     expect(fetchYahooBars).not.toHaveBeenCalled();
   },
 );
+
+it('should remember the bars of futures apart from the adjusted ones', async () => {
+  loadFuturesBars.mockImplementation(async ({ isAdjusted }) => [toBar(isAdjusted ? 2 : 1)]);
+  const instrument = { id: 'TXF1!', market: 'taifex', sourceSymbol: 'TX', type: 'futures' };
+  const query = { countBack: 5, instrument: instrument as Instrument, timeframe: '1w' } as const;
+  expect((await loadBars({ ...query, isAdjusted: true })).bars).toEqual([toBar(2)]);
+  expect((await loadBars({ ...query, isAdjusted: false })).bars).toEqual([toBar(1)]);
+});

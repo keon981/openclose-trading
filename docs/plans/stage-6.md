@@ -51,7 +51,7 @@ Stage 6 承接使用者於 2026-12-27 確認的「重要不緊急」分類，並
 | 6.1 | 準優先於遠原則與 D9 商品細分類、補收 `^TWOII` | 無 | claude | grok + gemini | 已完成 |
 | 6.2 | D2 進階：減資、面額變更、ETF 分割自動重抓 | 6.1 | claude | grok + gemini | 已完成 |
 | 6.3 | D4 冷門股無一般交易成交日日曆語意 | 6.1 | claude | grok + gemini | 已完成 |
-| 6.4 | D10 期貨近月連續換月價差調整（`B-ADJ`） | 無 | claude | grok + gemini | 待指派 |
+| 6.4 | D10 期貨近月連續換月價差調整（`B-ADJ`） | 無 | claude | grok + gemini | 已完成 |
 | 6.5 | D7 進階：整股／整口約束與保證金追繳引擎 | 6.1 | claude | grok + gemini | 待指派 |
 
 同一切片的 `code` 作者不得同時擔任唯一 `review`。
@@ -132,11 +132,11 @@ Stage 6 承接使用者於 2026-12-27 確認的「重要不緊急」分類，並
 
 對應測試：`src/__tests__/unit/taiwan-futures.test.ts`、`server-bars.test.ts`、`data-feed.test.ts` 等。
 
-- [ ] **6.4.1** 實作後復權加減價差演算法（`taiwan-futures.ts`、`server/futures.ts`）
+- [x] **6.4.1** 實作後復權加減價差演算法（`taiwan-futures.ts`、`server/futures.ts`）
   - 新增純函式 `adjustFuturesRollover`（TradingView Additive Back-Adjustment）：最新近月契約維持真實價格（累積價差為 `0`）。
   - 每次由舊契約換月到新契約（發生於 `d_new`，前一個交易日為 `d_prev`）時，從 `futures_price` 取 `d_prev` 同日新舊契約日盤結算價（缺結算價則取日盤收盤價）差值 `delta = P(new, d_prev) - P(old, d_prev)`；若 `d_prev` 缺新契約資料則該次差為 `0` 不捏造。
   - 由新往舊累積 `delta`，在**合併日／週／月 K 之前**於 session 層調整 `open / high / low / close`（`volume` 不變），再執行 `mergeBars`。
-- [ ] **6.4.2** 狀態列 `B-ADJ` 開關與前後端接線
+- [x] **6.4.2** 狀態列 `B-ADJ` 開關與前後端接線
   - `src/chart/adjustment-switch.ts`：為 `taifex` 提供獨立儲存鍵 `market-watch:futures-adjusted`（預設 `false`），右側狀態列對 `taifex` 顯示 `B-ADJ`（`label: '換月調整（B-ADJ）：以價差法消除歷史換月跳空，維持最新契約真實價格'`）；台美股／ETF 維持原本 `還原` 按鈕。
   - `data-feed.ts` 與 `server/bars.ts`：查 `taifex` K 線時將 `isFuturesAdjusted()` 經 `isAdjusted` 傳給 `loadFuturesBars`。
   - `strategy-indicator.ts` 與 `backtest-panel.tsx`：回測副標在 `taifex` 標示「已調整換月價差（B-ADJ）」或「未調整換月價差」。

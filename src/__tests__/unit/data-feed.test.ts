@@ -3,11 +3,11 @@ import type { Bar, Instrument, SourcedBars } from '../../market/types.ts';
 
 const { answer, asked } = vi.hoisted(() => ({
   answer: { bars: [] as Bar[], instrument: {} as Instrument },
-  asked: vi.fn<(path: string) => void>(),
+  asked: vi.fn<(path: string, query?: { isAdjusted?: string }) => void>(),
 }));
 vi.mock('void/client', () => ({
-  fetch: async (path: string) => {
-    asked(path);
+  fetch: async (path: string, { query }: { query?: { isAdjusted?: string } } = {}) => {
+    asked(path, query);
     const bars: SourcedBars = { bars: answer.bars, isStandIn: false, source: 'fugle' };
     return { data: path === '/api/get-bars' ? bars : answer.instrument, success: true };
   },
@@ -16,6 +16,7 @@ vi.mock('../../rpc/envelope.ts', () => ({ unwrap: ({ data }: { data: unknown }) 
 vi.mock('../../chart/adjustment-switch.ts', () => ({
   canAdjust: () => false,
   isAdjusted: () => false,
+  isFuturesAdjusted: () => true,
 }));
 
 const { createDataFeed } = await import('../../chart/data-feed.ts');
@@ -123,4 +124,12 @@ it('should not put a price into a bar it does not belong to', async () => {
   bar.mockClear();
   await feed.showQuote('X', toQuote(at('2026-12-24T10:05') + 1000, 12));
   expect(bar).not.toHaveBeenCalled();
+});
+
+it('should ask for futures by the switch of their own', async () => {
+  const feed = createDataFeed();
+  const range = { countBack: 10, signal: new AbortController().signal, timeframe: '1d' } as const;
+  await feed.getBars({ ...range, symbol: 'TXF1!' });
+  await feed.getBars({ ...range, symbol: '2330' });
+  expect(asked.mock.calls.map(([, query]) => query?.isAdjusted)).toEqual(['true', 'false']);
 });
