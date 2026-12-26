@@ -13,7 +13,6 @@ import {
 import type { Instrument } from '../market/types.ts';
 import type { FundamentalKind, ReportAnswer } from '../rpc/report.ts';
 import { addDays } from './collection/jobs.ts';
-import { readDayQuote } from './saved-bars.ts';
 import { loadReport, refetchReport, type ReportSource } from './saved-reports.ts';
 
 /** How long to wait before asking again for what may be out by now. */
@@ -37,12 +36,9 @@ const describeValuation = (instrument: Instrument): ReportSource<ValuationDay> =
     const from = last && addDays(last.date, 1);
     return [...known, ...(await fetchValuationDays(instrument.id, from))];
   },
-  isCurrent: async ({ checkedAt, rows }) => {
+  isCurrent({ checkedAt, rows }) {
     const newest = rows.at(-1);
-    return isSeriesCurrent(
-      { checkedAt, newest: newest ? Date.parse(newest.date) : 0 },
-      { instrument, quote: await readDayQuote(instrument.id) },
-    );
+    return isSeriesCurrent({ checkedAt, newest: newest ? Date.parse(newest.date) : 0 });
   },
   kind: 'valuation',
   symbol: instrument.id,

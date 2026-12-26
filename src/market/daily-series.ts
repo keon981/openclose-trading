@@ -14,13 +14,18 @@ export interface SeriesState {
   source: BarSource;
 }
 
-interface Moment {
+interface QuotedDay {
   instrument: Pick<Instrument, 'timeZone' | 'type'>;
-  now?: number;
   quote: DayQuote | undefined;
 }
 
-const DAY = 24 * 60 * 60_000;
+const HOUR = 60 * 60_000;
+const DAY = 24 * HOUR;
+/** Taipei has no summer time. */
+const TAIPEI_AHEAD = 8 * HOUR;
+const OPENS_AT = 9 * HOUR;
+/** Half an hour after the close, when the last prices are in at a source that is 20 minutes late. */
+const SETTLED_AT = 14 * HOUR;
 /** How long to wait before asking again for a day the source did not have yet. */
 const UNPUBLISHED_RETRY = 30 * 60_000;
 
@@ -51,37 +56,45 @@ const getWeekdayBefore = (date: number): number => {
   return [0, 6].includes(new Date(day).getUTCDay()) ? getWeekdayBefore(day) : day;
 };
 
-/** Drops the bar of today for as long as its prices may still change. */
-export const keepFinalBars = (
-  bars: Bar[],
-  { instrument, now = Date.now(), quote }: Moment,
-): Bar[] => {
-  const today = getTradingDate(now, instrument);
-  const isOver = quote?.isMarketClosed && getTradingDate(quote.time, instrument) === today;
-  return isOver ? bars : bars.filter(({ time }) => time < today);
+/** The date in Taipei, as 00:00 UTC, and how long that day has lasted. */
+const readTaipeiTime = (now: number): { clock: number; today: number } => {
+  const clock = (now + TAIPEI_AHEAD) % DAY;
+  return { clock, today: now + TAIPEI_AHEAD - clock };
 };
 
-/** Whether there is no point in asking the source for new days now. */
+/**
+ * Drops the bar of today for as long as its prices may still change. FinMind has none before they
+ * are final; of any other source the clock tells. The quote stored last does not: it may be old.
+ */
+export const keepFinalBars = (bars: Bar[], source: BarSource, now = Date.now()): Bar[] => {
+  const { clock, today } = readTaipeiTime(now);
+  const isFinal = source === 'finmind' || clock >= SETTLED_AT;
+  return isFinal ? bars : bars.filter(({ time }) => time < today);
+};
+
+/**
+ * Whether there is no point in asking the source for new days now. Any weekday counts as a trading
+ * day, as nothing stored tells a holiday from a quote that was not brought up to date.
+ */
 export const isSeriesCurrent = (
   { checkedAt, newest }: Pick<SeriesState, 'checkedAt' | 'newest'>,
-  { instrument, now = Date.now(), quote }: Moment,
+  now = Date.now(),
 ): boolean => {
-  const today = getTradingDate(now, instrument);
-  // The quote of a closed market is of the last day it traded, which tells the holidays.
-  const due = quote?.isMarketClosed
-    ? getTradingDate(quote.time, instrument)
-    : getWeekdayBefore(today);
+  const { clock, today } = readTaipeiTime(now);
+  const isWeekday = getWeekdayBefore(today + DAY) === today;
+  const due = isWeekday && clock >= SETTLED_AT ? today : getWeekdayBefore(today);
   if (newest >= due) {
     return true;
   }
   // While the market trades no other day comes out, so once is enough.
-  return quote && !quote.isMarketClosed
-    ? getTradingDate(checkedAt, instrument) === today
+  const isTrading = isWeekday && clock >= OPENS_AT && clock < SETTLED_AT;
+  return isTrading
+    ? checkedAt >= today + OPENS_AT - TAIPEI_AHEAD
     : now - checkedAt < UNPUBLISHED_RETRY;
 };
 
 /** Puts the bar of the quote's day after the last one, unless that day is there already. */
-export const addQuoteBar = (bars: Bar[], { instrument, quote }: Moment): Bar[] => {
+export const addQuoteBar = (bars: Bar[], { instrument, quote }: QuotedDay): Bar[] => {
   const last = bars.at(-1);
   if (!last || !quote?.open || quote.high === null || quote.low === null) {
     return bars;

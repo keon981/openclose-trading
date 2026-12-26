@@ -53,41 +53,31 @@ describe('getDailySources', () => {
 });
 
 describe('isSeriesCurrent', () => {
-  const state = { checkedAt: at('2026-12-23T18:00'), source: 'finmind' } as const;
+  const check = (newest: string, checked: string, now: string): boolean =>
+    isSeriesCurrent({ checkedAt: at(checked), newest: day(newest) }, at(now));
 
-  it('should be when it has the last day the quote knows of, over a holiday too', () => {
-    const quote = toQuote('2026-12-24T13:30');
-    const now = at('2026-12-25T20:00');
-    expect(
-      isSeriesCurrent({ ...state, newest: day('2026-12-24') }, { instrument, now, quote }),
-    ).toBe(true);
+  it('should want the day itself once its prices are settled, whatever quote is stored', () => {
+    expect(check('2026-12-23', '2026-12-24T10:00', '2026-12-24T13:59')).toBe(true);
+    expect(check('2026-12-23', '2026-12-24T10:00', '2026-12-24T14:00')).toBe(false);
+    expect(check('2026-12-24', '2026-12-24T10:00', '2026-12-24T14:00')).toBe(true);
   });
 
   it('should ask again half an hour after the source did not have the day yet', () => {
-    const quote = toQuote('2026-12-24T13:30');
-    const asked = { ...state, checkedAt: at('2026-12-24T14:00'), newest: day('2026-12-23') };
-    const check = (clock: string) => isSeriesCurrent(asked, { instrument, now: at(clock), quote });
-    expect(check('2026-12-24T14:29')).toBe(true);
-    expect(check('2026-12-24T14:31')).toBe(false);
+    expect(check('2026-12-23', '2026-12-24T14:00', '2026-12-24T14:29')).toBe(true);
+    expect(check('2026-12-23', '2026-12-24T14:00', '2026-12-24T14:31')).toBe(false);
   });
 
-  it('should ask once a day at most while the market trades', () => {
-    const quote = toQuote('2026-12-28T10:00', { isMarketClosed: false });
-    const now = at('2026-12-28T10:20');
-    const check = (newest: string, checkedAt = state.checkedAt) =>
-      isSeriesCurrent({ ...state, checkedAt, newest: day(newest) }, { instrument, now, quote });
-    expect(check('2026-12-25')).toBe(true);
+  it('should ask once at most while the market trades', () => {
+    const now = '2026-12-28T10:20';
+    expect(check('2026-12-25', '2026-12-23T18:00', now)).toBe(true);
     // Friday was a holiday, which nothing here can tell.
-    expect(check('2026-12-24')).toBe(false);
-    expect(check('2026-12-24', at('2026-12-28T09:05'))).toBe(true);
+    expect(check('2026-12-24', '2026-12-28T00:05', now)).toBe(false);
+    expect(check('2026-12-24', '2026-12-28T09:05', now)).toBe(true);
   });
 
-  it('should go by the weekday before while there is no quote', () => {
-    const now = at('2026-12-28T10:20');
-    const check = (newest: string) =>
-      isSeriesCurrent({ ...state, newest: day(newest) }, { instrument, now, quote: undefined });
-    expect(check('2026-12-25')).toBe(true);
-    expect(check('2026-12-24')).toBe(false);
+  it('should go by the Friday before over a weekend', () => {
+    expect(check('2026-12-25', '2026-12-23T18:00', '2026-12-27T20:00')).toBe(true);
+    expect(check('2026-12-24', '2026-12-23T18:00', '2026-12-27T20:00')).toBe(false);
   });
 });
 
@@ -95,12 +85,14 @@ describe('keepFinalBars', () => {
   const bars = [toBar('2026-12-23'), toBar('2026-12-24')];
 
   it('should drop today until its last prices are in', () => {
-    const now = at('2026-12-24T13:40');
-    const keep = (quote?: DayQuote) => keepFinalBars(bars, { instrument, now, quote });
-    expect(keep()).toEqual([bars[0]]);
-    expect(keep(toQuote('2026-12-24T13:20', { isMarketClosed: false }))).toEqual([bars[0]]);
-    expect(keep(toQuote('2026-12-23T13:30'))).toEqual([bars[0]]);
-    expect(keep(toQuote('2026-12-24T13:30'))).toEqual(bars);
+    expect(keepFinalBars(bars, 'yahoo', at('2026-12-24T13:59'))).toEqual([bars[0]]);
+    expect(keepFinalBars(bars, 'fugle', at('2026-12-24T13:59'))).toEqual([bars[0]]);
+    expect(keepFinalBars(bars, 'yahoo', at('2026-12-24T14:00'))).toEqual(bars);
+    expect(keepFinalBars(bars, 'yahoo', at('2026-12-25T00:05'))).toEqual(bars);
+  });
+
+  it('should keep what FinMind has, which is only ever final', () => {
+    expect(keepFinalBars(bars, 'finmind', at('2026-12-24T13:40'))).toEqual(bars);
   });
 });
 

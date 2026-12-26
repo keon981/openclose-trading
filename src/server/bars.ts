@@ -38,8 +38,8 @@ const fetchBarsOfYahoo = async (query: BarsQuery): Promise<Bar[]> => {
 const loadTaiwanDays = async (query: BarsQuery): Promise<SourcedBars> => {
   const { instrument, isAdjusted = false } = query;
   const answer = await loadDailyBars({ ...query, isAdjusted });
-  if (answer.isStandIn && !isAdjusted) {
-    await BarRetry.get('main').add(instrument.id);
+  if (answer.isStandIn) {
+    await BarRetry.get('main').add(instrument.id, isAdjusted);
   }
   return answer;
 };

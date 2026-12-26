@@ -13,6 +13,7 @@ interface FinMindQuery<Row extends z.ZodType> {
 const ENDPOINT = 'https://api.finmindtrade.com/api/v4/data';
 const REQUEST_TIMEOUT = 40_000;
 const OVER_LIMIT = 402;
+const BLOCKED = 403;
 
 /** How long FinMind is left alone once the requests of the hour are used up. */
 export const LIMIT_BREAK = 10 * 60_000;
@@ -25,16 +26,47 @@ export class FinMindLimitError extends SourceRefusal {
   }
 }
 
+/** FinMind lets nobody in from this address for a while, after too many requests at once. */
+export class FinMindBlockedError extends SourceRefusal {
+  override name = 'FinMindBlockedError';
+
+  constructor() {
+    super('FinMind 暫時封鎖了這個網路位址');
+  }
+}
+
+/** How long FinMind keeps an address out. */
+const BLOCK_BREAK = 30 * 60_000;
+
 /** A dataset that the key, or having none, does not cover. */
 export class FinMindPlanError extends Error {
   override name = 'FinMindPlanError';
 }
 
 let limitedUntil = 0;
+let blockedUntil = 0;
 
 const getHeaders = (): Record<string, string> => {
   const token = env.FINMIND_TOKEN;
   return token ? { Authorization: `Bearer ${token}` } : {};
+};
+
+/**
+ * Why FinMind has no rows to give. A key that is wrong and a plan that is too low are both a 400,
+ * which only the message tells apart: `Token is illegal.` and `Your level is free. …`
+ */
+const explainRefusal = async (response: Response, dataset: string): Promise<Error> => {
+  const answer = z
+    .object({ msg: z.string() })
+    .safeParse(await response.json().catch(() => undefined));
+  const message = answer.data?.msg ?? '';
+  if (/your level/i.test(message)) {
+    return new FinMindPlanError(`FinMind has no ${dataset} for this key: ${message}`);
+  }
+  if (/token/i.test(message)) {
+    return new SourceRefusal('FinMind 的金鑰無效');
+  }
+  return new Error(`FinMind answered ${response.status} for ${dataset}: ${message}`);
 };
 
 /**
@@ -51,6 +83,9 @@ export const fetchFinMind = async <Row extends z.ZodType>({
   if (Date.now() < limitedUntil) {
     throw new FinMindLimitError();
   }
+  if (Date.now() < blockedUntil) {
+    throw new FinMindBlockedError();
+  }
   const query = new URLSearchParams({
     dataset,
     start_date: from,
@@ -65,15 +100,12 @@ export const fetchFinMind = async <Row extends z.ZodType>({
     limitedUntil = Date.now() + LIMIT_BREAK;
     throw new FinMindLimitError();
   }
-  if (response.status >= 400 && response.status < 500) {
-    throw new FinMindPlanError(`FinMind refused ${dataset} with ${response.status}`);
+  if (response.status === BLOCKED) {
+    blockedUntil = Date.now() + BLOCK_BREAK;
+    throw new FinMindBlockedError();
   }
   if (!response.ok) {
-    throw new Error(`FinMind answered ${response.status} for ${dataset}`);
+    throw await explainRefusal(response, dataset);
   }
-  const answer = z.object({ data: z.array(row).optional() }).parse(await response.json());
-  if (!answer.data) {
-    throw new FinMindPlanError(`FinMind has no ${dataset} for this key`);
-  }
-  return answer.data;
+  return z.object({ data: z.array(row) }).parse(await response.json()).data;
 };

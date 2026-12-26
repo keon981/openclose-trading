@@ -7,7 +7,6 @@ import type { ReportAnswer } from '../rpc/report.ts';
 import { createCache } from './cache.ts';
 import { addDays } from './collection/jobs.ts';
 import { loadDailyBars } from './daily-bars.ts';
-import { readDayQuote } from './saved-bars.ts';
 import { loadReport, refetchReport, type ReportSource } from './saved-reports.ts';
 
 const HOUR = 60 * 60_000;
@@ -48,11 +47,7 @@ const fetchDays = async (instrument: Instrument, known: ChipDay[]): Promise<Chip
 
 const describeChips = (instrument: Instrument): ReportSource<ChipDay> => ({
   fetchRows: (known) => fetchDays(instrument, known),
-  isCurrent: async ({ checkedAt, rows }) =>
-    isSeriesCurrent(
-      { checkedAt, newest: findNewestDay(rows) },
-      { instrument, quote: await readDayQuote(instrument.id) },
-    ),
+  isCurrent: ({ checkedAt, rows }) => isSeriesCurrent({ checkedAt, newest: findNewestDay(rows) }),
   kind: 'chips',
   symbol: instrument.id,
 });

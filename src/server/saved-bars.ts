@@ -1,4 +1,4 @@
-import { and, db, desc, eq, lt, max } from 'void/db';
+import { and, db, desc, eq, lte, max } from 'void/db';
 import { quote, savedBar, savedSeries } from '../../db/schema.ts';
 import type { DayQuote, SeriesState } from '../market/daily-series.ts';
 import type { Bar, BarSource } from '../market/types.ts';
@@ -62,7 +62,8 @@ export const readSavedBars = async (
   key: SeriesKey,
   { before, countBack }: BarRange,
 ): Promise<Bar[]> => {
-  const isOlder = before === undefined ? undefined : lt(savedBar.date, toDate(before));
+  // A bar stands at 00:00 UTC, so the day that `before` falls within is an older one too.
+  const isOlder = before === undefined ? undefined : lte(savedBar.date, toDate(before - 1));
   const rows = await db
     .select()
     .from(savedBar)

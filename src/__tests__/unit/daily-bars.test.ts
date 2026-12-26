@@ -63,7 +63,8 @@ vi.mock('../../market/ex-dates.ts', () => ({ fetchExDates }));
 const env = vi.hoisted((): { FINMIND_TOKEN?: string; FUGLE_API_KEY?: string } => ({}));
 vi.mock('void/env', () => ({ env }));
 
-const { FinMindLimitError, FinMindPlanError } = await import('../../market/finmind.ts');
+const { FinMindBlockedError, FinMindLimitError, FinMindPlanError } =
+  await import('../../market/finmind.ts');
 const { fillSavedBars, loadDailyBars, refetchDailyBars } =
   await import('../../server/daily-bars.ts');
 
@@ -163,7 +164,13 @@ describe('loadDailyBars', () => {
     listed.add('6');
     saved.set('6|false', { bars: FINMIND_BARS, checkedAt: 0, source: 'finmind' });
     fetchTaiwanPrices.mockRejectedValue(new Error('down'));
-    expect(await load('6')).toEqual({ bars: FINMIND_BARS, isStandIn: false, source: 'finmind' });
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const answer = { bars: FINMIND_BARS, isStandIn: false, source: 'finmind' };
+    expect(await load('6')).toEqual(answer);
+    // It does not count as asked, but is left alone for a moment.
+    expect(saved.get('6|false')?.checkedAt).toBe(0);
+    expect(await load('6')).toEqual(answer);
+    expect(fetchTaiwanPrices).toHaveBeenCalledTimes(1);
   });
 
   it('should take Yahoo for what FinMind does not have, and for adjusted prices', async () => {
@@ -217,16 +224,38 @@ describe('fillSavedBars', () => {
     listed.add('8');
     runOut();
     await load('8');
-    await expect(fillSavedBars(createStock('8'))).rejects.toBeInstanceOf(FinMindLimitError);
+    await expect(fillSavedBars(createStock('8'), false)).rejects.toBeInstanceOf(FinMindLimitError);
 
     fetchTaiwanPrices.mockResolvedValue(FINMIND_BARS);
-    await fillSavedBars(createStock('8'));
+    await fillSavedBars(createStock('8'), false);
     expect(saved.get('8|false')).toMatchObject({ bars: FINMIND_BARS, source: 'finmind' });
   });
 
   it('should leave out a stock taken off the watchlists', async () => {
-    await fillSavedBars(createStock('9'));
+    await fillSavedBars(createStock('9'), false);
     expect(fetchTaiwanPrices).not.toHaveBeenCalled();
+  });
+
+  it('should save adjusted bars of a source with a key', async () => {
+    env.FINMIND_TOKEN = 'paid';
+    listed.add('11');
+    await fillSavedBars(createStock('11'), true);
+    expect(saved.get('11|true')).toMatchObject({ bars: FINMIND_BARS, source: 'finmind' });
+  });
+
+  it('should never save adjusted bars of Yahoo', async () => {
+    listed.add('12');
+    await fillSavedBars(createStock('12'), true);
+    env.FINMIND_TOKEN = 'paid';
+    fetchTaiwanPrices.mockResolvedValue([]);
+    await fillSavedBars(createStock('12'), true);
+    expect(saved.size).toBe(0);
+
+    const old: NewBars = { bars: YAHOO_BARS, checkedAt: 0, source: 'yahoo' };
+    saved.set('12|true', old);
+    await fillSavedBars(createStock('12'), true);
+    expect(saved.get('12|true')).toBe(old);
+    expect(fetchYahooBars).not.toHaveBeenCalled();
   });
 });
 
@@ -272,6 +301,13 @@ describe('loadDailyBars with a key', () => {
       source: 'yahoo',
     });
     expect(saved.size).toBe(0);
+  });
+
+  it('should ask FinMind for adjusted prices again after a refusal that is not the plan', async () => {
+    env.FINMIND_TOKEN = 'key';
+    fetchTaiwanPrices.mockRejectedValueOnce(new FinMindBlockedError());
+    expect(await count('24', 2)).toMatchObject({ isStandIn: true, source: 'yahoo' });
+    expect(await count('24', 2)).toMatchObject({ isStandIn: false, source: 'finmind' });
   });
 
   it('should go on to the next source when the plan has no adjusted prices, and remember', async () => {

@@ -70,6 +70,25 @@ describe('loadReport', () => {
     expect(await loadReport(describeSource('D'))).toEqual({ isLimited: true, rows: [1, 2] });
   });
 
+  it('should not count a source that failed as asked, and leave it alone for a minute', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    await loadReport(describeSource('G'));
+    const before = saved[0];
+    isCurrent.mockReturnValue(false);
+    fetchRows.mockRejectedValue(new Error('down'));
+    const answer = { isLimited: false, rows: [1, 2] };
+    expect(await loadReport(describeSource('G'))).toEqual(answer);
+    expect(await loadReport(describeSource('G'))).toEqual(answer);
+    expect(saved[0]).toBe(before);
+    expect(fetchRows).toHaveBeenCalledTimes(2);
+
+    vi.advanceTimersByTime(60_000);
+    await loadReport(describeSource('G'));
+    expect(fetchRows).toHaveBeenCalledTimes(3);
+    vi.useRealTimers();
+  });
+
   it('should fail with nothing to show', async () => {
     fetchRows.mockRejectedValue(new FinMindLimitError());
     await expect(loadReport(describeSource('E'))).rejects.toBeInstanceOf(FinMindLimitError);

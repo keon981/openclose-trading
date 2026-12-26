@@ -3,7 +3,7 @@ import { savedReport } from '../../db/schema.ts';
 import { FinMindLimitError } from '../market/finmind.ts';
 import type { ReportAnswer } from '../rpc/report.ts';
 import { isListed } from './listed.ts';
-import { takeTurn } from './turns.ts';
+import { FAILURE_REST, nameReportTurn, takeTurn } from './turns.ts';
 
 export interface SavedReport<Row> {
   checkedAt: number;
@@ -26,7 +26,8 @@ const MOST_HELD = 60;
 /** The reports of symbols on no watchlist, while the server runs; the oldest makes room. */
 const held = new Map<string, SavedReport<unknown>>();
 
-const describeKey = ({ kind, symbol }: ReportKey): string => `${kind}|${symbol}`;
+/** When each report whose source failed may be asked for again, while the server runs. */
+const restUntil = new Map<string, number>();
 
 const readReport = async <Row>(key: ReportKey): Promise<SavedReport<Row> | undefined> => {
   const { kind, symbol } = key;
@@ -35,11 +36,11 @@ const readReport = async <Row>(key: ReportKey): Promise<SavedReport<Row> | undef
     .from(savedReport)
     .where(and(eq(savedReport.symbol, symbol), eq(savedReport.kind, kind)));
   // A kind only ever holds the rows its own source gave.
-  return (saved ?? held.get(describeKey(key))) as SavedReport<Row> | undefined;
+  return (saved ?? held.get(nameReportTurn(key))) as SavedReport<Row> | undefined;
 };
 
 const keepReport = async (key: ReportKey, report: SavedReport<unknown>): Promise<void> => {
-  const name = describeKey(key);
+  const name = nameReportTurn(key);
   held.delete(name);
   if (await isListed(key.symbol)) {
     await db
@@ -57,9 +58,11 @@ const keepReport = async (key: ReportKey, report: SavedReport<unknown>): Promise
 
 /** What is known of a stock, brought up to date first. What was known outlasts a failure. */
 export const loadReport = <Row>(source: ReportSource<Row>): Promise<ReportAnswer<Row>> =>
-  takeTurn(describeKey(source), async () => {
+  takeTurn(nameReportTurn(source), async () => {
+    const name = nameReportTurn(source);
     const known = await readReport<Row>(source);
-    if (known && (await source.isCurrent(known))) {
+    const isResting = Date.now() < (restUntil.get(name) ?? 0);
+    if (known && (isResting || (await source.isCurrent(known)))) {
       return { isLimited: false, rows: known.rows };
     }
     const checkedAt = Date.now();
@@ -73,8 +76,9 @@ export const loadReport = <Row>(source: ReportSource<Row>): Promise<ReportAnswer
       if (error instanceof FinMindLimitError) {
         return { isLimited: true, rows: known.rows };
       }
-      console.error(`Bringing ${describeKey(source)} up to date failed:`, error);
-      ({ rows } = known);
+      console.error(`Bringing ${name} up to date failed:`, error);
+      restUntil.set(name, Date.now() + FAILURE_REST);
+      return { isLimited: false, rows: known.rows };
     }
     await keepReport(source, { checkedAt, rows });
     return { isLimited: false, rows };
@@ -82,7 +86,7 @@ export const loadReport = <Row>(source: ReportSource<Row>): Promise<ReportAnswer
 
 /** Gets a whole report again. The one known stays when that fails. */
 export const refetchReport = <Row>(source: ReportSource<Row>): Promise<void> =>
-  takeTurn(describeKey(source), async () => {
+  takeTurn(nameReportTurn(source), async () => {
     const checkedAt = Date.now();
     await keepReport(source, { checkedAt, rows: await source.fetchRows([]) });
   });

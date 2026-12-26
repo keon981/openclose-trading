@@ -33,7 +33,7 @@ export const saveQuotes = async (quotes: QuoteSnapshot[]): Promise<string[]> => 
         time: sql`excluded.time`,
         volume: sql`excluded.volume`,
       },
-      setWhere: sql`(${quote.last}, ${quote.change}, ${quote.volume}, ${quote.isMarketClosed}) is distinct from (excluded.last, excluded.change, excluded.volume, excluded.is_market_closed)`,
+      setWhere: sql`(${quote.last}, ${quote.change}, ${quote.volume}, ${quote.isMarketClosed}, ${quote.time}) is distinct from (excluded.last, excluded.change, excluded.volume, excluded.is_market_closed, excluded.time)`,
       target: quote.id,
     })
     .returning({ id: quote.id });

@@ -63,6 +63,43 @@ it('should leave FinMind alone for ten minutes once it has no requests left', as
   expect(fetch).toHaveBeenCalledTimes(2);
 });
 
+const refuse = async (status: number, msg: string) => {
+  const fetch = stubAnswer(() => Response.json({ msg, status }, { status }));
+  const errors = await import('../../market/finmind.ts');
+  const { fetchTaiwanPrices } = await import('../../market/taiwan-prices.ts');
+  const ask = () =>
+    fetchTaiwanPrices('2330', { isAdjusted: true }).catch((error: unknown) => error);
+  return { ...errors, ask, fetch };
+};
+
+it('should tell a plan that is too low from a key that is wrong', async () => {
+  const { ask, FinMindPlanError } = await refuse(
+    400,
+    'Your level is free. Please update your user level.',
+  );
+  expect(await ask()).toBeInstanceOf(FinMindPlanError);
+
+  stubAnswer(() => Response.json({ msg: 'Token is illegal.', status: 400 }, { status: 400 }));
+  expect(await ask()).toMatchObject({ name: 'SourceRefusal', reason: 'FinMind 的金鑰無效' });
+});
+
+it('should not take any other bad request for a matter of the plan', async () => {
+  const { ask } = await refuse(400, 'start_date parameter is missing.');
+  expect(await ask()).toMatchObject({ name: 'Error' });
+  stubAnswer(() => new Response('<html>', { status: 502 }));
+  expect(await ask()).toMatchObject({ name: 'Error' });
+});
+
+it('should leave FinMind alone for half an hour once it blocks the address', async () => {
+  const { ask, fetch, FinMindBlockedError } = await refuse(403, 'ip banned');
+  expect(await ask()).toBeInstanceOf(FinMindBlockedError);
+  expect(await ask()).toBeInstanceOf(FinMindBlockedError);
+  expect(fetch).toHaveBeenCalledTimes(1);
+  vi.advanceTimersByTime(30 * 60_000);
+  await ask();
+  expect(fetch).toHaveBeenCalledTimes(2);
+});
+
 it('should send the key only when there is one', async () => {
   const fetch = stubAnswer(() => Response.json({ data: [] }));
   const { fetchTaiwanPrices } = await import('../../market/taiwan-prices.ts');

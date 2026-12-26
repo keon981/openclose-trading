@@ -25,7 +25,7 @@ import {
   type NewBars,
   type SeriesKey,
 } from './saved-bars.ts';
-import { takeTurn } from './turns.ts';
+import { FAILURE_REST, nameSeriesTurn, takeTurn } from './turns.ts';
 
 type DailyQuery = Pick<BarsQuery, 'before' | 'countBack' | 'instrument'> & { isAdjusted: boolean };
 
@@ -44,8 +44,6 @@ const MOST_HELD = 20;
 const BROKER_SPAN = 360 * DAY;
 const BROKER_EARLIEST = Date.UTC(2010, 0, 1);
 
-const describeKey = ({ isAdjusted, symbol }: SeriesKey): string => `${symbol}|${isAdjusted}`;
-
 const sliceBars = (bars: Bar[], { before = Infinity, countBack }: BarRange): Bar[] =>
   bars.filter(({ time }) => time < before).slice(-countBack);
 
@@ -60,7 +58,7 @@ const savedStore: BarStore = {
 const createHeldStore = (): BarStore => {
   const held = new Map<string, NewBars>();
   const hold = (key: SeriesKey, series: NewBars): void => {
-    const name = describeKey(key);
+    const name = nameSeriesTurn(key);
     held.delete(name);
     held.set(name, series);
     if (held.size > MOST_HELD) {
@@ -70,15 +68,15 @@ const createHeldStore = (): BarStore => {
   };
   return {
     append(key, { bars, checkedAt }) {
-      const known = held.get(describeKey(key));
+      const known = held.get(nameSeriesTurn(key));
       if (known) {
         const all = [...known.bars, ...bars].toSorted((a, b) => a.time - b.time);
         hold(key, { ...known, bars: all, checkedAt });
       }
     },
-    read: (key, range) => sliceBars(held.get(describeKey(key))?.bars ?? [], range),
+    read: (key, range) => sliceBars(held.get(nameSeriesTurn(key))?.bars ?? [], range),
     readState(key) {
-      const known = held.get(describeKey(key));
+      const known = held.get(nameSeriesTurn(key));
       const newest = known?.bars.at(-1)?.time;
       return known && newest !== undefined
         ? { checkedAt: known.checkedAt, newest, source: known.source }
@@ -181,6 +179,9 @@ const fetchFromBest = async (
 /** The series a broker has nothing older of, while the server runs. */
 const complete = new Set<string>();
 
+/** When each series whose source failed may be asked for again, while the server runs. */
+const restUntil = new Map<string, number>();
+
 const EX_DATES_TTL = 30 * 60_000;
 const rememberExDates = createCache<Map<string, string[]>>(20);
 
@@ -203,21 +204,24 @@ const updateStore = async (
   { instrument, isAdjusted }: Pick<DailyQuery, 'instrument' | 'isAdjusted'>,
 ): Promise<void> => {
   const key = { isAdjusted, symbol: instrument.id };
-  const [state, quote] = await Promise.all([store.readState(key), readDayQuote(instrument.id)]);
-  const moment = { instrument, quote };
-  if (state && isSeriesCurrent(state, moment)) {
+  const state = await store.readState(key);
+  if (state && isSeriesCurrent(state)) {
     return;
   }
   const checkedAt = Date.now();
   if (state) {
     const { newest, source: known } = state;
-    let added: Bar[] = [];
+    const name = `${known}|${nameSeriesTurn(key)}`;
+    if (checkedAt < (restUntil.get(name) ?? 0)) {
+      return;
+    }
+    let added: Bar[];
     try {
       if (isAdjusted && instrument.type !== 'index' && (await hasGoneEx(instrument, newest))) {
-        const bars = keepFinalBars(await fetchDays(known, { instrument, isAdjusted }), moment);
+        const bars = keepFinalBars(await fetchDays(known, { instrument, isAdjusted }), known);
         if (bars.length > 0) {
           await store.replace(key, { bars, checkedAt, source: known });
-          complete.delete(`${known}|${describeKey(key)}`);
+          complete.delete(name);
           return;
         }
       }
@@ -226,14 +230,16 @@ const updateStore = async (
       if (error instanceof SourceRefusal) {
         throw error;
       }
-      // What is known can still be shown, and the source is asked again later.
+      // What is known can still be shown. The source did not answer, so it does not count as asked.
       console.error(`New days of ${instrument.id} failed:`, error);
+      restUntil.set(name, Date.now() + FAILURE_REST);
+      return;
     }
-    await store.append(key, { bars: keepFinalBars(added, moment), checkedAt, source: known });
+    await store.append(key, { bars: keepFinalBars(added, known), checkedAt, source: known });
     return;
   }
   const { bars, source } = await fetchFromBest(sources, { instrument, isAdjusted });
-  const known = keepFinalBars(bars, moment);
+  const known = keepFinalBars(bars, source);
   if (known.length > 0) {
     await store.replace(key, { bars: known, checkedAt, source });
   }
@@ -251,7 +257,7 @@ const readReachingBack = async (
   if (!state || (state.source !== 'fubon' && state.source !== 'fugle')) {
     return bars;
   }
-  const name = `${state.source}|${describeKey(key)}`;
+  const name = `${state.source}|${nameSeriesTurn(key)}`;
   while (bars.length < countBack && !complete.has(name)) {
     const [oldest] = await store.read(key, { countBack: WHOLE_HISTORY });
     const to = oldest.time - DAY;
@@ -276,7 +282,7 @@ export const loadDailyBars = ({
   isAdjusted,
 }: DailyQuery): Promise<SourcedBars> => {
   const key = { isAdjusted, symbol: instrument.id };
-  return takeTurn(describeKey(key), async () => {
+  return takeTurn(nameSeriesTurn(key), async () => {
     const sources = getSources(instrument, isAdjusted);
     const range = { before, countBack, instrument, isAdjusted };
     let store = await findStore(instrument.id);
@@ -308,27 +314,33 @@ export const loadDailyBars = ({
 /** Gets a whole series again from the best source there is now, in the place of the one known. */
 export const refetchDailyBars = (instrument: Instrument, isAdjusted: boolean): Promise<void> => {
   const key = { isAdjusted, symbol: instrument.id };
-  return takeTurn(describeKey(key), async () => {
-    const [{ bars, source }, quote, store] = await Promise.all([
+  return takeTurn(nameSeriesTurn(key), async () => {
+    const [{ bars, source }, store] = await Promise.all([
       fetchFromBest(getSources(instrument, isAdjusted), { instrument, isAdjusted }),
-      readDayQuote(instrument.id),
       findStore(instrument.id),
     ]);
-    const known = keepFinalBars(bars, { instrument, quote });
+    const known = keepFinalBars(bars, source);
     if (known.length === 0) {
       throw new Error(`${source} has no bars of ${instrument.id}`);
     }
     await store.replace(key, { bars: known, checkedAt: Date.now(), source });
-    complete.delete(`${source}|${describeKey(key)}`);
+    complete.delete(`${source}|${nameSeriesTurn(key)}`);
   });
 };
 
-/** Saves what a listed stock lacks since FinMind ran out of requests. */
-export const fillSavedBars = async (instrument: Instrument): Promise<void> => {
-  if (await isListed(instrument.id)) {
-    const query = { instrument, isAdjusted: false };
-    await takeTurn(describeKey({ isAdjusted: false, symbol: instrument.id }), () =>
-      updateStore(savedStore, getSources(instrument, false), query),
-    );
-  }
+/**
+ * Saves what a listed stock lacks since a source ran out of requests. Adjusted bars are only saved
+ * from a source with a key, never from Yahoo.
+ */
+export const fillSavedBars = async (instrument: Instrument, isAdjusted: boolean): Promise<void> => {
+  const key = { isAdjusted, symbol: instrument.id };
+  await takeTurn(nameSeriesTurn(key), async () => {
+    const isSavable = (source: BarSource): boolean => !isAdjusted || source !== 'yahoo';
+    const sources = getSources(instrument, isAdjusted).filter(isSavable);
+    const state = await savedStore.readState(key);
+    const isFillable = state ? isSavable(state.source) : sources.length > 0;
+    if (isFillable && (await isListed(instrument.id))) {
+      await updateStore(savedStore, sources, { instrument, isAdjusted });
+    }
+  });
 };
