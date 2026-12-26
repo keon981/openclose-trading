@@ -1,10 +1,11 @@
-import type { BarsSubscription, DataFeed, FeedSubscriber } from '@tradecanvas/chart';
+import type { BarsSubscription, DataFeed, FeedSubscriber, SymbolInfo } from '@tradecanvas/chart';
 import { fetch } from 'void/client';
 import {
   TIMEFRAMES,
   type Bar,
   type Instrument,
   type InstrumentType,
+  type SourcedBars,
   type Timeframe,
 } from '../market/types.ts';
 import { unwrap } from '../rpc/envelope.ts';
@@ -23,12 +24,21 @@ interface Subscription extends BarsSubscription {
   tail: Promise<void>;
 }
 
+/** Where the bars of a chart are from. */
+export interface ChartSource extends BarsSubscription, Omit<SourcedBars, 'bars'> {}
+
+type SourceListener = (source: ChartSource) => void;
+
 export interface MarketFeed extends DataFeed {
   findInstrument(symbol: string): Promise<Instrument | null>;
+  /** Calls `show` with where bars are from, each time some come. */
+  followSource(show: SourceListener): void;
   /** Brings the forming bar of the charts on `symbol` up to date, after a new price came. */
   refresh(symbol: string): Promise<void>;
   /** Tells the charts that the server is out of reach: they load again until it answers. */
   reportOutage(): void;
+  /** Whether the prices of Taiwan's stocks come as they are made. */
+  setLive(isLive: boolean): void;
 }
 
 const TYPE_NAMES: Record<InstrumentType, string> = {
@@ -39,7 +49,7 @@ const TYPE_NAMES: Record<InstrumentType, string> = {
   stock: '股票',
 };
 
-const fetchBars = async ({ signal, ...query }: BarsRange): Promise<Bar[]> =>
+const fetchBars = async ({ signal, ...query }: BarsRange): Promise<SourcedBars> =>
   unwrap(
     await fetch('/api/get-bars', {
       query: {
@@ -58,6 +68,23 @@ export const createDataFeed = (): MarketFeed => {
   const subscriptions = new Set<Subscription>();
   /** The time of the newest bar each series was given. */
   const newest = new Map<string, number>();
+  const sourceListeners: SourceListener[] = [];
+  /** The chart keeps the one it was given. */
+  const infos = new Map<string, { info: SymbolInfo; instrument: Instrument }>();
+  let isLive = false;
+
+  const showDelay = (info: SymbolInfo, { delayMinutes, market }: Instrument): void => {
+    info.delayMinutes = isLive && market === 'tw' ? 0 : delayMinutes;
+  };
+
+  const loadBars = async (range: BarsRange): Promise<Bar[]> => {
+    const { bars, ...origin } = await fetchBars(range);
+    const { symbol, timeframe } = range;
+    for (const show of sourceListeners) {
+      show({ ...origin, symbol, timeframe });
+    }
+    return bars;
+  };
 
   const findInstrument = (symbol: string): Promise<Instrument | null> => {
     const known = instruments.get(symbol);
@@ -72,7 +99,7 @@ export const createDataFeed = (): MarketFeed => {
 
   const refreshBars = async (subscription: Subscription): Promise<void> => {
     const { subscriber, symbol, timeframe } = subscription;
-    const bars = await fetchBars({ countBack: 2, symbol, timeframe });
+    const bars = await loadBars({ countBack: 2, symbol, timeframe });
     if (!subscriptions.has(subscription) || bars.length === 0) {
       return;
     }
@@ -88,8 +115,11 @@ export const createDataFeed = (): MarketFeed => {
 
   return {
     findInstrument,
+    followSource(show) {
+      sourceListeners.push(show);
+    },
     async getBars({ before, countBack, signal, symbol, timeframe }) {
-      const bars = await fetchBars({ before, countBack, signal, symbol, timeframe });
+      const bars = await loadBars({ before, countBack, signal, symbol, timeframe });
       if (before === undefined && bars.length > 0) {
         newest.set(getSeriesKey({ symbol, timeframe }), bars[bars.length - 1].time);
       }
@@ -116,7 +146,13 @@ export const createDataFeed = (): MarketFeed => {
     },
     async resolveSymbol(symbol) {
       const instrument = await findInstrument(symbol);
-      return instrument && toSymbolInfo(instrument);
+      if (!instrument) {
+        return null;
+      }
+      const info = toSymbolInfo(instrument);
+      showDelay(info, instrument);
+      infos.set(symbol, { info, instrument });
+      return info;
     },
     async searchSymbols(query, { limit = 50, signal } = {}) {
       const matches = unwrap(
@@ -128,6 +164,12 @@ export const createDataFeed = (): MarketFeed => {
         symbol: id,
         type: TYPE_NAMES[type],
       }));
+    },
+    setLive(next) {
+      isLive = next;
+      for (const { info, instrument } of infos.values()) {
+        showDelay(info, instrument);
+      }
     },
     subscribeBars({ symbol, timeframe }, subscriber) {
       const subscription = { subscriber, symbol, tail: Promise.resolve(), timeframe };

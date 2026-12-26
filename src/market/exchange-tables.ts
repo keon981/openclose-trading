@@ -16,7 +16,7 @@ const answerSchema = tableSchema.extend({
 export type Columns<Name extends string> = Record<Name, [index: number, title: string]>;
 
 const REQUEST_TIMEOUT = 40_000;
-const NOTHING_FOUND = '沒有符合條件的資料';
+const NOTHING_FOUND = ['沒有符合條件的資料', 'Data Not Found'];
 
 /** Reads `1,234.50`; `--` and other placeholders are null. */
 export const parseNumber = (text: number | string): number | null => {
@@ -25,13 +25,13 @@ export const parseNumber = (text: number | string): number | null => {
   return plain === '' || Number.isNaN(value) ? null : value;
 };
 
-/** `2026-12-24` out of a date of the Republic of China: `115年12月24日`, `115/12/24` or `1151224`. */
-export const parseRocDate = (text: string): string => {
-  const [, year, month, day] = /^(\d{2,3})\D?(\d{2})\D?(\d{2})\D?$/.exec(text.trim()) ?? [];
+/** `2026-12-24` out of `115年12月24日`, `115/12/24`, `1151224` or `2026/12/24`. */
+export const parseDate = (text: string): string => {
+  const [, year, month, day] = /^(\d{2,4})\D?(\d{2})\D?(\d{2})\D?$/.exec(text.trim()) ?? [];
   if (!day) {
     throw new Error(`${text} is not a date`);
   }
-  return `${Number(year) + 1911}-${month}-${day}`;
+  return `${year.length === 4 ? year : Number(year) + 1911}-${month}-${day}`;
 };
 
 /**
@@ -45,7 +45,7 @@ export const readRows = <Name extends string>(
 ): Record<Name, string>[] => {
   const { date, stat, tables, ...first } = answerSchema.parse(answer);
   if (stat.toUpperCase() !== 'OK') {
-    if (stat.includes(NOTHING_FOUND)) {
+    if (NOTHING_FOUND.some((text) => stat.includes(text))) {
       return [];
     }
     throw new Error(`The exchange answered: ${stat}`);

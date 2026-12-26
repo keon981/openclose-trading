@@ -191,14 +191,16 @@ export function DerivativesPanel({ onIndicatorAdd, onSymbolOpen, theme }: TabPro
   );
 
   if (isLoading) {
-    return null;
+    return <PanelMessage title="正在讀取期權資料" />;
   }
   if (error || !day) {
-    return <PanelMessage title="期權資料讀取失敗">重新整理頁面再試一次。</PanelMessage>;
+    return <PanelMessage title="期權資料讀取失敗">關掉面板再打開，會重新抓一次。</PanelMessage>;
   }
   if (day.contracts.length === 0) {
     return (
-      <PanelMessage title="期權資料還在收集">第一次收集要幾分鐘，完成後會出現在這裡。</PanelMessage>
+      <PanelMessage title={day.isLimited ? 'FinMind 已達額度上限，請稍後再試' : '期權資料抓取失敗'}>
+        關掉面板再打開，會重新抓一次。
+      </PanelMessage>
     );
   }
 
@@ -237,6 +239,10 @@ export function DerivativesPanel({ onIndicatorAdd, onSymbolOpen, theme }: TabPro
             <PlusIcon data-icon="inline-start" />
             法人淨未平倉副圖
           </Button>
+          <span className="text-xs text-muted-foreground">
+            {day.isLimited ? 'FinMind 已達額度上限，先顯示已存的資料。' : ''}
+            資料到 {day.contracts[0].date.replaceAll('-', '/')}
+          </span>
         </div>
         <ContractsTable contracts={day.contracts.filter((row) => row.product === product)} />
         <PositionsTable name={name} positions={[...(futures ?? []), ...(options ?? [])]} />

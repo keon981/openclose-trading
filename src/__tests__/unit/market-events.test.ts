@@ -13,6 +13,7 @@ const US = { currency: 'USD', market: 'us', timeZone: 'America/New_York' } as co
 const NOW = Date.parse('2026-12-25T06:00:00Z');
 
 const toRow = (row: Partial<TaiwanDividendRow>): TaiwanDividendRow => ({
+  AnnouncementDate: '',
   CashDividendPaymentDate: '',
   CashEarningsDistribution: 0,
   CashExDividendTradingDate: '',
@@ -20,6 +21,7 @@ const toRow = (row: Partial<TaiwanDividendRow>): TaiwanDividendRow => ({
   StockEarningsDistribution: 0,
   StockExDividendTradingDate: '',
   StockStatutorySurplus: 0,
+  year: '',
   ...row,
 });
 

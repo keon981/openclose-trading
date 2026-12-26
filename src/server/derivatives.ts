@@ -6,13 +6,20 @@ import {
   optionPrice,
   putCallRatio,
 } from '../../db/schema.ts';
-import type { DerivativesDay, FuturesContractDay, PositionDay } from '../market/derivatives.ts';
+import type {
+  DerivativesDay,
+  FuturesContractDay,
+  OPTION_PRODUCT,
+  PositionDay,
+} from '../market/derivatives.ts';
 import {
   findNearestContract,
   type OptionChain,
   type OptionContract,
   type OptionQuote,
 } from '../market/option-chain.ts';
+import type { FuturesProduct } from '../market/taiwan-futures.ts';
+import { catchUpDerivatives, FUTURES_REPORTS } from './collection/derivative-jobs.ts';
 import { queryRows } from './query.ts';
 
 interface OptionRow extends OptionQuote {
@@ -20,9 +27,12 @@ interface OptionRow extends OptionQuote {
   strike: number;
 }
 
-/** What the institutions hold of a product on every day collected, oldest first. */
-export const loadPositionDays = (product: string): Promise<PositionDay[]> =>
-  queryRows<PositionDay>(sql`
+/** What the institutions hold of a product on every day known, oldest first. */
+export const loadPositionDays = async (
+  product: FuturesProduct | typeof OPTION_PRODUCT,
+): Promise<PositionDay[]> => {
+  await catchUpDerivatives(`positions-${product}`);
+  return queryRows<PositionDay>(sql`
     select date::text as date, kind,
       sum(long_contracts - short_contracts) filter (where investor = 'dealer')::int as dealer,
       sum(long_contracts - short_contracts) filter (where investor = 'foreign')::int as foreign,
@@ -32,6 +42,7 @@ export const loadPositionDays = (product: string): Promise<PositionDay[]> =>
     group by date, kind
     order by date, kind
   `);
+};
 
 const loadContracts = (): Promise<FuturesContractDay[]> =>
   queryRows<FuturesContractDay>(sql`
@@ -68,17 +79,19 @@ const loadContracts = (): Promise<FuturesContractDay[]> =>
   `);
 
 export const loadDerivativesDay = async (): Promise<DerivativesDay> => {
+  const isLimited = await catchUpDerivatives(...FUTURES_REPORTS, 'large-traders', 'put-call-ratio');
   const newest = db.select({ date: sql`max(date)` }).from(largeTraderPosition);
   const [contracts, largeTraders, ratios] = await Promise.all([
     loadContracts(),
     db.select().from(largeTraderPosition).where(eq(largeTraderPosition.date, newest)),
     db.select().from(putCallRatio).orderBy(asc(putCallRatio.date)),
   ]);
-  return { contracts, largeTraders, ratios };
+  return { contracts, isLimited, largeTraders, ratios };
 };
 
 /** The options of a contract, or of the nearest one, on the newest day; null before there is one. */
 export const loadOptionChain = async (wanted?: string): Promise<OptionChain | null> => {
+  await catchUpDerivatives('options');
   const contracts = await queryRows<OptionContract & { date: string }>(sql`
     select contract, date::text as date, max(expires_on)::text as "expiresOn"
     from ${optionPrice}

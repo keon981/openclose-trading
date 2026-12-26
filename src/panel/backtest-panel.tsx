@@ -1,5 +1,5 @@
-import { HistoryIcon, PlusIcon, SettingsIcon } from 'lucide-react';
-import { useState, useSyncExternalStore, useTransition } from 'react';
+import { PlusIcon, SettingsIcon } from 'lucide-react';
+import { useState, useSyncExternalStore } from 'react';
 import { Button } from '#components/ui/button';
 import {
   Select,
@@ -12,6 +12,7 @@ import {
 import { Spinner } from '#components/ui/spinner';
 import { ToggleGroup, ToggleGroupItem } from '#components/ui/toggle-group';
 import { isAdjusted } from '../chart/adjustment-switch.ts';
+import { isIntraday } from '../market/bars.ts';
 import type { StrategyResult } from '../chart/backtest-store.ts';
 import { STRATEGIES } from '../chart/strategies.ts';
 import { BacktestReport } from './backtest-report.tsx';
@@ -81,39 +82,36 @@ function StrategySelect({
 }
 
 /** What the results are of. */
-const describeSpan = ({
-  bars,
-  from,
-  hasDividends,
-  note,
-  timeframe,
-  timeZone,
-  to,
-}: StrategyResult): string => {
+const describeSpan = (
+  { bars, barsBefore, currency, from, hasDividends, note, timeframe, timeZone, to }: StrategyResult,
+  isLoading: boolean,
+): string => {
   const format = new Intl.DateTimeFormat('zh-TW', { dateStyle: 'short', timeZone });
+  // Bars of a Taiwan stock within the day are never adjusted.
+  const isShownAdjusted = isAdjusted() && !(currency === 'TWD' && isIntraday(timeframe));
+  const isCutShort = barsBefore === 0 && !isLoading;
+  const days = `${format.format(from)}${isCutShort ? '（最早的 K 線）' : ''}–${format.format(to)}`;
   return [
     timeframe,
-    `${format.format(from)}–${format.format(to)}`,
-    `${formatNumber(bars)} 根 K 線`,
-    ...(hasDividends ? [isAdjusted() ? '已還原除權息' : '未還原除權息'] : []),
+    ...(bars > 0 ? [days, `${formatNumber(bars)} 根 K 線`] : ['回測區間裡沒有 K 線']),
+    ...(hasDividends ? [isShownAdjusted ? '已還原除權息' : '未還原除權息'] : []),
     ...(note ? [note] : []),
   ].join('，');
 };
 
-/** What the strategies on the chart would have made of the bars it has loaded. */
+/** What the strategies on the chart would have made of the days they are set to. */
 export function BacktestPanel({
   backtests,
-  onHistoryLoad,
+  onBacktestSettingsOpen,
   onIndicatorAdd,
-  onSettingsOpen,
   onTimeOpen,
   symbol,
   theme,
 }: TabProps) {
   const all = useSyncExternalStore(backtests.subscribe, backtests.getSnapshot);
+  const isLoading = useSyncExternalStore(backtests.subscribe, backtests.getIsLoading);
   const [picked, setPicked] = useState<string | null>(null);
   const [view, setView] = useState('report');
-  const [isLoading, startLoading] = useTransition();
 
   const results = [...all.values()].filter((result) => result.symbol === symbol);
   const result = results.find(({ instanceId }) => instanceId === picked) ?? results.at(-1);
@@ -125,7 +123,7 @@ export function BacktestPanel({
   if (all.size === 0) {
     return (
       <PanelMessage action={<StrategyAdd onAdd={add} />} title="圖上還沒有策略">
-        選一個策略加到圖上，就會用圖上的 K 線回測。
+        選一個策略加到圖上，就會從 2015 年回測到最新一根 K 線，區間可以在策略設定裡改。
       </PanelMessage>
     );
   }
@@ -138,8 +136,8 @@ export function BacktestPanel({
       <div className="flex flex-wrap items-center gap-1.5">
         <StrategySelect onPick={setPicked} results={results} value={result.instanceId} />
         <Button
-          aria-label="策略設定"
-          onClick={() => onSettingsOpen(result.instanceId)}
+          aria-label="回測設定"
+          onClick={() => onBacktestSettingsOpen(result.instanceId)}
           size="icon-sm"
           variant="ghost"
         >
@@ -163,20 +161,10 @@ export function BacktestPanel({
             </ToggleGroupItem>
           ))}
         </ToggleGroup>
-        <span className="ml-auto text-xs text-muted-foreground">{describeSpan(result)}</span>
-        <Button
-          disabled={isLoading}
-          onClick={() => startLoading(onHistoryLoad)}
-          size="sm"
-          variant="outline"
-        >
-          {isLoading ? (
-            <Spinner data-icon="inline-start" />
-          ) : (
-            <HistoryIcon data-icon="inline-start" />
-          )}
-          載入更早的 K 線
-        </Button>
+        <span className="ml-auto flex items-center gap-1.5 text-xs text-muted-foreground">
+          {isLoading ? <Spinner aria-label="載入更早的 K 線" /> : null}
+          {describeSpan(result, isLoading)}
+        </span>
       </div>
       {view === 'report' ? (
         <BacktestReport key={result.instanceId} result={result} theme={theme} />

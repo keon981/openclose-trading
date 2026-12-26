@@ -61,7 +61,7 @@ const run = async (
   bars: Bar[],
   days: ChipDay[],
 ): Promise<StrategyResult | undefined> => {
-  fetch.mockResolvedValueOnce({ data: days, ok: true });
+  fetch.mockResolvedValueOnce({ data: { isLimited: false, rows: days }, ok: true });
   const store = new BacktestStore();
   const strategy = createStrategy(CHIP_STRATEGY, store, CLOSED_CHART);
   const recompute = vi.fn<(asked: IndicatorConfig) => void>();
@@ -134,6 +134,19 @@ describe('the strategy of the institutions', () => {
     const weeks = [0, 7, 14, 21].map((day) => makeBar(START + day * DAY));
     const result = await run(makeConfig('D', { interval: '1w' }), weeks, days);
     expect(describeOrders(result)).toEqual([[1, '做多']]);
+  });
+
+  it('should begin where the reports of the institutions do', async () => {
+    const days = makeDays(nets);
+    const before = days.map((day, index) =>
+      index < 3 ? { ...day, dealer: null, foreign: null, margin: 5, trust: null } : day,
+    );
+    const result = await run(makeConfig('J'), makeDailyBars(days), before);
+    expect(result?.note).toBe('外資買賣超從 2026/11/05 起');
+    expect(describeOrders(result)).toEqual([
+      [6, '做多'],
+      [13, '做空'],
+    ]);
   });
 
   it('should trade nothing where there are no figures', async () => {

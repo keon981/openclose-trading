@@ -155,31 +155,41 @@ const isPivot = (bars: readonly OHLCBar[], index: number, length: number, side: 
   return true;
 };
 
-const findCongestion = (
-  bars: readonly OHLCBar[],
-  end: number,
-  length: number,
-): Congestion | null => {
-  const start = end - length + 1;
-  if (start < 0) {
-    return null;
-  }
-  const counts = Array.from({ length }, () => 0);
-  for (let a = 0; a < length - 1; a += 1) {
-    const first = bars[start + a];
-    for (let b = a + 1; b < length; b += 1) {
-      const second = bars[start + b];
-      if (Math.max(first.low, second.low) < Math.min(first.high, second.high)) {
-        counts[a] += 1;
-        counts[b] += 1;
+/** Finds the congestion of the `length` bars up to each bar in turn. */
+const createCongestionFinder = (bars: readonly OHLCBar[], length: number) => {
+  /** How many of the others each of the latest bars overlaps. */
+  const counts: number[] = [];
+  let start = 0;
+
+  /** Adds what `bar` overlaps to the counts, or takes it off. Returns how many that is. */
+  const count = (bar: OHLCBar, step: 1 | -1): number => {
+    let overlaps = 0;
+    for (let offset = 0; offset < counts.length; offset += 1) {
+      const other = bars[start + offset];
+      if (Math.max(bar.low, other.low) < Math.min(bar.high, other.high)) {
+        counts[offset] += step;
+        overlaps += 1;
       }
     }
-  }
-  const overlaps = Math.max(...counts);
-  const bar = start + counts.indexOf(overlaps);
-  return overlaps >= length / 2
-    ? { bar, high: bars[bar].high, low: bars[bar].low, overlaps }
-    : null;
+    return overlaps;
+  };
+
+  return (end: number): Congestion | null => {
+    if (counts.length === length) {
+      counts.shift();
+      start += 1;
+      count(bars[start - 1], -1);
+    }
+    counts.push(count(bars[end], 1));
+    if (counts.length < length) {
+      return null;
+    }
+    const overlaps = Math.max(...counts);
+    const bar = start + counts.indexOf(overlaps);
+    return overlaps >= length / 2
+      ? { bar, high: bars[bar].high, low: bars[bar].low, overlaps }
+      : null;
+  };
 };
 
 const findTurn = (before: Candle, middle: Candle, after: Candle): Turn | null => {
@@ -470,11 +480,12 @@ export const analyzeZones = (
   const pivotLengths = [
     ...new Set([Math.max(majorLength, minorLength), Math.min(majorLength, minorLength)]),
   ];
+  const findCongestion = createCongestionFinder(bars, congestionWindow);
   let congestion: Congestion | null = null;
 
   const signals = bars.slice(0, closedCount).map((bar, index) => {
     const atr = getAtr(index);
-    congestion = findCongestion(bars, index, congestionWindow);
+    congestion = findCongestion(index);
     const moment = { atr, bar, congestion, index, isForceful: isForceful(index, atr) };
     swings.follow(moment);
     pivotLengths.forEach((length, order) => {

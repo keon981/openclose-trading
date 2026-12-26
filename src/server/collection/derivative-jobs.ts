@@ -14,7 +14,13 @@ import {
   fetchPutCallRatios,
   OPTION_PRODUCT,
 } from '../../market/derivatives.ts';
-import { FUTURES_PRODUCT_CODES, FUTURES_PRODUCTS } from '../../market/taiwan-futures.ts';
+import { FinMindLimitError } from '../../market/finmind.ts';
+import {
+  FUTURES_PRODUCT_CODES,
+  FUTURES_PRODUCTS,
+  type FuturesProduct,
+} from '../../market/taiwan-futures.ts';
+import { takeTurn } from '../turns.ts';
 import {
   addDays,
   findDueDate,
@@ -55,6 +61,9 @@ const YEAR = 365;
 /** How often a series that is up to date is read again for the night session, in hours. */
 const NIGHT_CHECK = 6;
 const OPTION_DAYS_KEPT = 15;
+/** How long a report is left alone once it had nothing new, or could not be read. */
+const UNPUBLISHED_REST = 60 * 60_000;
+const FAILURE_REST = 60_000;
 
 const getNewestDate = (rows: Dated[]): string | undefined =>
   rows.reduce<string | undefined>(
@@ -65,10 +74,10 @@ const getNewestDate = (rows: Dated[]): string | undefined =>
 const findSeriesJob = async <Row extends Dated>(
   { fetch, from, insert, isDayOver = () => true, report }: Series<Row>,
   dueDate: string,
-): Promise<CollectionJob[]> => {
+): Promise<CollectionJob | undefined> => {
   const last = await findLastCollection(report);
   if (last && last.date >= dueDate && !isOlderThan(last, NIGHT_CHECK)) {
-    return [];
+    return undefined;
   }
   const start = last ? addDays(last.date, 1) : from;
   const end = addDays(start, YEAR);
@@ -84,16 +93,16 @@ const findSeriesJob = async <Row extends Dated>(
     );
     return reached >= dueDate || isCatchingUp;
   };
-  return [{ key: `${report}|${start}`, run }];
+  return { key: `${report}|${start}`, run };
 };
 
 const findListJob = async <Row extends Dated>(
   { fetch, insert, report }: DailyList<Row>,
   dueDate: string,
-): Promise<CollectionJob[]> => {
+): Promise<CollectionJob | undefined> => {
   const last = await findLastCollection(report);
   if (last && last.date >= dueDate) {
-    return [];
+    return undefined;
   }
   const run = async (): Promise<boolean> => {
     const rows = await fetch();
@@ -108,88 +117,140 @@ const findListJob = async <Row extends Dated>(
     }
     return date >= dueDate;
   };
-  return [{ key: `${report}|${dueDate}`, run }];
+  return { key: `${report}|${dueDate}`, run };
 };
 
-/** Futures by contract, and what the institutions hold of them and of the options. */
-export const findSeriesJobs = async (): Promise<CollectionJob[]> => {
-  const dueDate = await findDueDate(FINMIND_PUBLISHES);
-  const jobs = await Promise.all([
-    ...FUTURES_PRODUCT_CODES.map((product) =>
-      findSeriesJob(
-        {
-          fetch: (from, to) => fetchFuturesPrices(product, from, to),
-          from: FUTURES_PRODUCTS[product].from,
-          insert: (transaction, rows) =>
-            transaction.insert(futuresPrice).values(rows).onConflictDoNothing(),
-          isDayOver: ({ session }) => session === 'day',
-          report: `futures-${product}`,
-        },
-        dueDate,
-      ),
-    ),
-    ...[...FUTURES_PRODUCT_CODES, OPTION_PRODUCT].map((product) =>
-      findSeriesJob(
-        {
-          fetch: (from, to) => fetchInstitutionPositions(product, from, to),
-          from: POSITIONS_FROM,
-          insert: (transaction, rows) =>
-            transaction.insert(institutionPosition).values(rows).onConflictDoNothing(),
-          report: `positions-${product}`,
-        },
-        dueDate,
-      ),
-    ),
-  ]);
-  return jobs.flat();
+type PositionProduct = FuturesProduct | typeof OPTION_PRODUCT;
+
+export type DerivativeReport =
+  | `futures-${FuturesProduct}`
+  | `positions-${PositionProduct}`
+  | 'large-traders'
+  | 'options'
+  | 'put-call-ratio';
+
+const findFuturesJob = async (product: FuturesProduct): Promise<CollectionJob | undefined> =>
+  findSeriesJob(
+    {
+      fetch: (from, to) => fetchFuturesPrices(product, from, to),
+      from: FUTURES_PRODUCTS[product].from,
+      insert: (transaction, rows) =>
+        transaction.insert(futuresPrice).values(rows).onConflictDoNothing(),
+      isDayOver: ({ session }) => session === 'day',
+      report: `futures-${product}`,
+    },
+    await findDueDate(FINMIND_PUBLISHES),
+  );
+
+const findPositionsJob = async (product: PositionProduct): Promise<CollectionJob | undefined> =>
+  findSeriesJob(
+    {
+      fetch: (from, to) => fetchInstitutionPositions(product, from, to),
+      from: POSITIONS_FROM,
+      insert: (transaction, rows) =>
+        transaction.insert(institutionPosition).values(rows).onConflictDoNothing(),
+      report: `positions-${product}`,
+    },
+    await findDueDate(FINMIND_PUBLISHES),
+  );
+
+const findOptionsJob = async (): Promise<CollectionJob | undefined> =>
+  findListJob(
+    {
+      fetch: fetchOptionPrices,
+      insert: async (transaction, rows, date) => {
+        await transaction
+          .delete(optionPrice)
+          .where(lt(optionPrice.date, addDays(date, -OPTION_DAYS_KEPT)));
+        await transaction.insert(optionPrice).values(rows).onConflictDoNothing();
+      },
+      report: 'options',
+    },
+    await findDueDate(EXCHANGE_PUBLISHES),
+  );
+
+const findLargeTradersJob = async (): Promise<CollectionJob | undefined> =>
+  findListJob(
+    {
+      fetch: fetchLargeTraders,
+      insert: (transaction, rows) =>
+        transaction.insert(largeTraderPosition).values(rows).onConflictDoNothing(),
+      report: 'large-traders',
+    },
+    await findDueDate(EXCHANGE_PUBLISHES),
+  );
+
+const findRatiosJob = async (): Promise<CollectionJob | undefined> =>
+  findListJob(
+    {
+      fetch: fetchPutCallRatios,
+      insert: (transaction, rows) =>
+        transaction
+          .insert(putCallRatio)
+          .values(rows)
+          .onConflictDoUpdate({
+            set: {
+              callOpenInterest: sql`excluded.call_open_interest`,
+              callVolume: sql`excluded.call_volume`,
+              putOpenInterest: sql`excluded.put_open_interest`,
+              putVolume: sql`excluded.put_volume`,
+            },
+            target: putCallRatio.date,
+          }),
+      report: 'put-call-ratio',
+    },
+    await findDueDate(EXCHANGE_PUBLISHES),
+  );
+
+const findJob = (report: DerivativeReport): Promise<CollectionJob | undefined> => {
+  switch (report) {
+    case 'large-traders':
+      return findLargeTradersJob();
+    case 'options':
+      return findOptionsJob();
+    case 'put-call-ratio':
+      return findRatiosJob();
+    default: {
+      const [kind, product] = report.split('-');
+      return kind === 'futures'
+        ? findFuturesJob(product as FuturesProduct)
+        : findPositionsJob(product as PositionProduct);
+    }
+  }
 };
 
-/** What the futures exchange only has of its newest day: options, and who holds the most. */
-export const findDerivativeListJobs = async (): Promise<CollectionJob[]> => {
-  const dueDate = await findDueDate(EXCHANGE_PUBLISHES);
-  const jobs = await Promise.all([
-    findListJob(
-      {
-        fetch: fetchOptionPrices,
-        insert: async (transaction, rows, date) => {
-          await transaction
-            .delete(optionPrice)
-            .where(lt(optionPrice.date, addDays(date, -OPTION_DAYS_KEPT)));
-          await transaction.insert(optionPrice).values(rows).onConflictDoNothing();
-        },
-        report: 'options',
-      },
-      dueDate,
-    ),
-    findListJob(
-      {
-        fetch: fetchLargeTraders,
-        insert: (transaction, rows) =>
-          transaction.insert(largeTraderPosition).values(rows).onConflictDoNothing(),
-        report: 'large-traders',
-      },
-      dueDate,
-    ),
-    findListJob(
-      {
-        fetch: fetchPutCallRatios,
-        insert: (transaction, rows) =>
-          transaction
-            .insert(putCallRatio)
-            .values(rows)
-            .onConflictDoUpdate({
-              set: {
-                callOpenInterest: sql`excluded.call_open_interest`,
-                callVolume: sql`excluded.call_volume`,
-                putOpenInterest: sql`excluded.put_open_interest`,
-                putVolume: sql`excluded.put_volume`,
-              },
-              target: putCallRatio.date,
-            }),
-        report: 'put-call-ratio',
-      },
-      dueDate,
-    ),
-  ]);
-  return jobs.flat();
-};
+/** When each report may be asked for again, while the server runs. */
+const restUntil = new Map<DerivativeReport, number>();
+
+const catchUpReport = (report: DerivativeReport): Promise<boolean> =>
+  takeTurn(report, async () => {
+    while (Date.now() >= (restUntil.get(report) ?? 0)) {
+      const job = await findJob(report);
+      if (!job) {
+        return false;
+      }
+      try {
+        if (!(await job.run())) {
+          restUntil.set(report, Date.now() + UNPUBLISHED_REST);
+        }
+      } catch (error) {
+        if (error instanceof FinMindLimitError) {
+          return true;
+        }
+        console.error(`Bringing ${report} up to date failed:`, error);
+        restUntil.set(report, Date.now() + FAILURE_REST);
+      }
+    }
+    return false;
+  });
+
+/**
+ * Stores the days missing of reports on futures and options, for what is about to show them. The
+ * answer is whether FinMind has no requests left, which leaves the days stored before.
+ */
+export const catchUpDerivatives = async (...reports: DerivativeReport[]): Promise<boolean> =>
+  (await Promise.all(reports.map(catchUpReport))).includes(true);
+
+export const FUTURES_REPORTS = FUTURES_PRODUCT_CODES.map(
+  (product): DerivativeReport => `futures-${product}`,
+);

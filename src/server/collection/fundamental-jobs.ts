@@ -17,6 +17,8 @@ import {
 /** How long before a list that changes on no set day is read again, in hours. */
 const LIST_AGE = 12;
 const HOLDERS_REPORT = 'tdcc-holders';
+/** The custodian's week ends on a Friday, and is out on the Saturday of the week after. */
+const NEXT_WEEK = 8 * 24 * 60 * 60_000;
 
 const collectValuations = async (
   exchange: TaiwanExchange,
@@ -88,28 +90,38 @@ const collectHolders = async (): Promise<boolean> => {
   return true;
 };
 
-/** The ratios of the newest day with prices, and the revenue reported so far this month. */
-export const findFundamentalJobs = async (exchange: TaiwanExchange): Promise<CollectionJob[]> => {
+/**
+ * The ratios of the newest day with prices, and the revenue reported so far this month. Both are
+ * read again if that was last done before `since`.
+ */
+export const findFundamentalJobs = async (
+  exchange: TaiwanExchange,
+  since: number,
+): Promise<CollectionJob[]> => {
   const revenueReport = `${exchange}-revenue`;
   const valuationReport = `${exchange}-valuation`;
   const [prices, ratios, revenues] = await Promise.all(
     [`${exchange}-price`, valuationReport, revenueReport].map(findLastCollection),
   );
   const jobs: CollectionJob[] = [];
-  if (prices && prices.date !== ratios?.date) {
+  if (prices && (!ratios || prices.date > ratios.date || ratios.collectedAt < since)) {
     jobs.push({
       key: `valuation|${prices.date}`,
       run: () => collectValuations(exchange, valuationReport, prices.date),
     });
   }
-  if (isOlderThan(revenues, LIST_AGE)) {
+  if (!revenues || revenues.collectedAt < since || isOlderThan(revenues, LIST_AGE)) {
     jobs.push({ key: 'revenue', run: () => collectRevenues(exchange, revenueReport) });
   }
   return jobs;
 };
 
 /** The custodian only has the newest week, so each one missed is lost. */
-export const findHolderJobs = async (): Promise<CollectionJob[]> =>
-  isOlderThan(await findLastCollection(HOLDERS_REPORT), LIST_AGE)
-    ? [{ key: 'holders', run: collectHolders }]
-    : [];
+export const findHolderJobs = async (since: number): Promise<CollectionJob[]> => {
+  const last = await findLastCollection(HOLDERS_REPORT);
+  const isDue =
+    !last ||
+    last.collectedAt < since ||
+    (Date.now() >= Date.parse(last.date) + NEXT_WEEK && isOlderThan(last, LIST_AGE));
+  return isDue ? [{ key: 'holders', run: collectHolders }] : [];
+};

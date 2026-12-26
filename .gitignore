@@ -2,6 +2,7 @@
 .env.*
 .cloudflare/
 .fate/
+.fubon/
 .void/
 .void-wrangler.jsonc
 .wrangler/

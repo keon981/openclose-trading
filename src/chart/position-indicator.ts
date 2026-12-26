@@ -1,16 +1,23 @@
 import type { IndicatorConfig, IndicatorDescriptor, IndicatorValue } from '@tradecanvas/chart';
 import { fetch } from 'void/client';
 import type { PositionDay, PositionKind } from '../market/derivatives.ts';
-import { FUTURES_PRODUCT_CODES, FUTURES_PRODUCTS } from '../market/taiwan-futures.ts';
+import {
+  FUTURES_PRODUCT_CODES,
+  FUTURES_PRODUCTS,
+  type FuturesProduct,
+} from '../market/taiwan-futures.ts';
 import { unwrap } from '../rpc/envelope.ts';
 import { DailyIndicator, type DaysSource } from './daily-indicator.ts';
+import { DayLoader } from './day-loader.ts';
 import { FALL_COLOR, RISE_COLOR } from './theme.ts';
 
 interface Holding {
   kind: PositionKind;
   name: string;
-  product: string;
+  product: PositionProduct;
 }
+
+type PositionProduct = FuturesProduct | typeof INDEX_OPTION;
 
 export const INDEX_OPTION = 'TXO';
 
@@ -29,7 +36,7 @@ const findHolding = ({ params: { product } }: IndicatorConfig): Holding =>
   HOLDINGS.find(({ name }) => name === product) ?? HOLDINGS[0];
 
 export const fetchPositionDays = async (
-  product: string,
+  product: PositionProduct,
   signal?: AbortSignal,
 ): Promise<PositionDay[]> =>
   unwrap(await fetch('/api/list-position-days', { query: { product }, signal }));
@@ -56,12 +63,13 @@ class PositionIndicator extends DailyIndicator<PositionDay> {
     shortName: '法人淨未平倉',
   };
 
+  protected override readonly loader = new DayLoader((product) =>
+    // Its keys are the products `findSource` gave.
+    fetchPositionDays(product as PositionProduct),
+  );
+
   protected override describe({ params }: IndicatorConfig): string {
     return `${params.investor} ${params.product}`;
-  }
-
-  protected override fetchDays(product: string): Promise<PositionDay[]> {
-    return fetchPositionDays(product);
   }
 
   protected override findSource(config: IndicatorConfig): DaysSource {

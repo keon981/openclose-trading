@@ -43,7 +43,7 @@ export function TradesTable({ onTimeOpen, result }: TradesTableProps) {
   if (trades.length === 0) {
     return (
       <PanelMessage title="沒有任何一筆交易">
-        這段 K 線沒有出現進場訊號，可以改策略設定或載入更早的 K 線。
+        這段期間沒有出現進場訊號，可以改策略設定或回測區間。
       </PanelMessage>
     );
   }

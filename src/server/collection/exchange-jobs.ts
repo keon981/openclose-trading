@@ -1,20 +1,16 @@
 import { db, sql } from 'void/db';
-import {
-  collection,
-  dailyPrice,
-  institutionFlow,
-  marginBalance,
-  priceAdjustment,
-} from '../../../db/schema.ts';
+import { collection, dailyPrice, institutionFlow, marginBalance } from '../../../db/schema.ts';
 import {
   fetchFlows,
   fetchMargins,
   fetchPrices,
   type TaiwanExchange,
 } from '../../market/daily-reports.ts';
-import { fetchAdjustments } from '../../market/price-adjustments.ts';
 import { queryRows } from '../query.ts';
+import { SCREENING_DAYS } from '../screening.ts';
 import {
+  addDays,
+  getTaiwanClock,
   getTaiwanDate,
   markCollected,
   saveReport,
@@ -32,86 +28,80 @@ interface DailyJob {
   kind: DailyReport;
 }
 
-interface AdjustmentJob {
-  /** The first day of the month it covers. */
-  date: string;
-  kind: 'adjustments';
-}
-
-type ReportJob = AdjustmentJob | DailyJob;
-
 interface LoadedReport {
   insert: (transaction: Transaction) => Promise<unknown>;
   rowCount: number;
 }
 
-const HISTORY_YEARS = 2;
-const PAUSE = 3000;
+interface CollectedReport {
+  collectedAt: number;
+  date: string;
+  report: string;
+  rowCount: number;
+}
 
-const pause = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, PAUSE));
-
-export const getHistoryStart = (today: string): string => {
-  const start = `${Number(today.slice(0, 4)) - HISTORY_YEARS}${today.slice(4)}`;
-  return start.endsWith('-02-29') ? start.replace('-29', '-28') : start;
+/** When both exchanges have the day's report, Taiwan time. */
+const PUBLISHED_AT: Record<DailyReport, string> = {
+  institution: '16:00',
+  margin: '21:30',
+  price: '14:30',
 };
 
-const getReportName = (exchange: TaiwanExchange, kind: ReportJob['kind']): string =>
+const getReportName = (exchange: TaiwanExchange, kind: DailyReport): string =>
   `${exchange}-${kind}`;
 
-/** The newest weekdays whose reports are not in yet, with how many reports are missing in all. */
-const findMissingDays = async (
-  exchange: TaiwanExchange,
-  today: string,
-  limit: number,
-): Promise<{ jobs: DailyJob[]; total: number }> => {
+const isWeekend = (date: string): boolean => [0, 6].includes(new Date(date).getUTCDay());
+
+/**
+ * The days whose report is not in, out of the newest `count` trading days up to `last`, the newest
+ * first. `rowCounts` has the days that were asked for: one of no rows was a holiday.
+ */
+export const findMissingDates = (
+  rowCounts: ReadonlyMap<string, number>,
+  { count, last }: { count: number; last: string },
+): string[] => {
+  const missing: string[] = [];
+  let left = count;
+  for (let date = last; left > 0; date = addDays(date, -1)) {
+    if (!isWeekend(date) && rowCounts.get(date) !== 0) {
+      left -= 1;
+      if (!rowCounts.has(date)) {
+        missing.push(date);
+      }
+    }
+  }
+  return missing;
+};
+
+/** The reports the screener lacks. Those of the newest day count as missing from before `since`. */
+const findDailyJobs = async (exchange: TaiwanExchange, since: number): Promise<DailyJob[]> => {
   const names = DAILY_REPORTS.map((kind) => getReportName(exchange, kind));
-  const rows = await queryRows<{ date: string; position: number; total: number }>(sql`
-    select day::date::text as date, report.position::int as position, count(*) over ()::int as total
-    from generate_series(${getHistoryStart(today)}::date, ${today}::date, interval '1 day') as day
-    cross join unnest(${sql.param(names)}::text[]) with ordinality as report (name, position)
-    where extract(isodow from day) < 6
-      and not exists (
-        select from ${collection}
-        where ${collection.report} = report.name and ${collection.date} = day::date
-      )
-    order by day desc, report.position
-    limit ${limit}
+  const collected = await queryRows<CollectedReport>(sql`
+    select report, date::text as date, row_count as "rowCount",
+      extract(epoch from collected_at)::float8 * 1000 as "collectedAt"
+    from ${collection}
+    where report = any(${sql.param(names)}::text[])
+    order by date desc
   `);
-  return {
-    jobs: rows.map(({ date, position }) => ({ date, kind: DAILY_REPORTS[position - 1] })),
-    total: rows.at(0)?.total ?? 0,
-  };
-};
+  const newest = collected.find(({ rowCount }) => rowCount > 0)?.date;
+  const now = Date.now();
+  const today = getTaiwanDate(now);
+  const clock = getTaiwanClock(now);
 
-/** The months not read since they ended; the current one is read again every day. */
-const findMissingMonths = async (
-  exchange: TaiwanExchange,
-  today: string,
-): Promise<AdjustmentJob[]> => {
-  const rows = await queryRows<{ date: string }>(sql`
-    select month::date::text as date
-    from generate_series(
-      date_trunc('month', ${getHistoryStart(today)}::date), ${today}::date, interval '1 month'
-    ) as month
-    where not exists (
-      select from ${collection}
-      where ${collection.report} = ${getReportName(exchange, 'adjustments')}
-        and ${collection.date} = month::date
-        and (${collection.collectedAt} at time zone 'Asia/Taipei')::date
-          >= least(${today}::date, (month + interval '1 month')::date)
-    )
-    order by month desc
-  `);
-  return rows.map(({ date }) => ({ date, kind: 'adjustments' }));
-};
-
-/** How many daily reports of both exchanges are still missing. */
-export const countMissingReports = async (today = getTaiwanDate()): Promise<number> => {
-  const [twse, tpex] = await Promise.all([
-    findMissingDays('twse', today, 1),
-    findMissingDays('tpex', today, 1),
-  ]);
-  return twse.total + tpex.total;
+  return DAILY_REPORTS.flatMap((kind) => {
+    const name = getReportName(exchange, kind);
+    const known = collected.filter(
+      ({ collectedAt, date, report }) =>
+        report === name && !(date === newest && collectedAt < since),
+    );
+    return findMissingDates(new Map(known.map(({ date, rowCount }) => [date, rowCount])), {
+      count: SCREENING_DAYS[kind],
+      last: clock >= PUBLISHED_AT[kind] ? today : addDays(today, -1),
+    }).map((date) => ({ date, kind }));
+  }).toSorted(
+    (a, b) =>
+      b.date.localeCompare(a.date) || DAILY_REPORTS.indexOf(a.kind) - DAILY_REPORTS.indexOf(b.kind),
+  );
 };
 
 const addDate = <Row extends object>(rows: Row[], date: string): (Row & { date: string })[] =>
@@ -125,37 +115,69 @@ const LOADERS: Record<
     const rows = addDate(await fetchFlows(exchange, date), date);
     return {
       insert: (transaction) =>
-        transaction.insert(institutionFlow).values(rows).onConflictDoNothing(),
+        transaction
+          .insert(institutionFlow)
+          .values(rows)
+          .onConflictDoUpdate({
+            set: {
+              dealer: sql`excluded.dealer`,
+              foreign: sql`excluded.foreign`,
+              trust: sql`excluded.trust`,
+            },
+            target: [institutionFlow.symbol, institutionFlow.date],
+          }),
       rowCount: rows.length,
     };
   },
   async margin(exchange, date) {
     const rows = addDate(await fetchMargins(exchange, date), date);
     return {
-      insert: (transaction) => transaction.insert(marginBalance).values(rows).onConflictDoNothing(),
+      insert: (transaction) =>
+        transaction
+          .insert(marginBalance)
+          .values(rows)
+          .onConflictDoUpdate({
+            set: {
+              margin: sql`excluded.margin`,
+              marginLimit: sql`excluded.margin_limit`,
+              offset: sql`excluded."offset"`,
+              short: sql`excluded.short`,
+            },
+            target: [marginBalance.symbol, marginBalance.date],
+          }),
       rowCount: rows.length,
     };
   },
   async price(exchange, date) {
     const rows = addDate(await fetchPrices(exchange, date), date);
     return {
-      insert: (transaction) => transaction.insert(dailyPrice).values(rows).onConflictDoNothing(),
+      insert: (transaction) =>
+        transaction
+          .insert(dailyPrice)
+          .values(rows)
+          .onConflictDoUpdate({
+            set: {
+              close: sql`excluded.close`,
+              high: sql`excluded.high`,
+              low: sql`excluded.low`,
+              open: sql`excluded.open`,
+              turnover: sql`excluded.turnover`,
+              volume: sql`excluded.volume`,
+            },
+            target: [dailyPrice.symbol, dailyPrice.date],
+          }),
       rowCount: rows.length,
     };
   },
 };
 
-const collectDay = async (
-  exchange: TaiwanExchange,
-  { date, kind }: DailyJob,
-  today: string,
-): Promise<boolean> => {
+const collectDay = async (exchange: TaiwanExchange, { date, kind }: DailyJob): Promise<boolean> => {
   const { insert, rowCount } = await LOADERS[kind](exchange, date);
   if (rowCount > 0) {
     await saveReport({ date, report: getReportName(exchange, kind), rowCount }, insert);
     return true;
   }
-  if (kind !== 'price' || date === today) {
+  if (kind !== 'price' || date === getTaiwanDate()) {
     return false;
   }
   await db.transaction((transaction) =>
@@ -167,58 +189,12 @@ const collectDay = async (
   return true;
 };
 
-const collectMonth = async (
-  exchange: TaiwanExchange,
-  { date, kind }: AdjustmentJob,
-  today: string,
-): Promise<void> => {
-  const [year, month] = date.split('-').map(Number);
-  const lastDay = new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10);
-  const rows = await fetchAdjustments(exchange, date, lastDay < today ? lastDay : today, pause);
-  await saveReport(
-    { date, report: getReportName(exchange, kind), rowCount: rows.length },
-    async (transaction) => {
-      if (rows.length > 0) {
-        await transaction
-          .insert(priceAdjustment)
-          .values(rows)
-          .onConflictDoUpdate({
-            set: { factor: sql`excluded.factor` },
-            target: [priceAdjustment.symbol, priceAdjustment.date, priceAdjustment.reason],
-          });
-      }
-    },
-  );
-};
-
-const runJob = async (
-  exchange: TaiwanExchange,
-  job: ReportJob,
-  today: string,
-): Promise<boolean> => {
-  if (job.kind !== 'adjustments') {
-    return collectDay(exchange, job, today);
-  }
-  await collectMonth(exchange, job, today);
-  return true;
-};
-
-/** What an exchange still owes, in the order to ask for it. */
+/** The daily reports an exchange still owes, in the order to ask for them. */
 export const findExchangeJobs = async (
   exchange: TaiwanExchange,
-  today = getTaiwanDate(),
-): Promise<CollectionJob[]> => {
-  const [days, months] = await Promise.all([
-    findMissingDays(exchange, today, 20),
-    findMissingMonths(exchange, today),
-  ]);
-  const thisMonth = `${today.slice(0, 7)}-01`;
-  return [
-    ...days.jobs.filter(({ date }) => date >= thisMonth),
-    ...months,
-    ...days.jobs.filter(({ date }) => date < thisMonth),
-  ].map((job) => ({
+  since: number,
+): Promise<CollectionJob[]> =>
+  (await findDailyJobs(exchange, since)).map((job) => ({
     key: `${job.kind}|${job.date}`,
-    run: () => runJob(exchange, job, today),
+    run: () => collectDay(exchange, job),
   }));
-};

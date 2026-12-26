@@ -82,10 +82,10 @@ const FILLS = [
 ];
 
 const SIZE_UNITS = {
+  '當前資金水位 %': 'percent',
   '初始資金 %': 'capital',
   金額: 'cash',
   數量: 'units',
-  '權益 %': 'percent',
 } as const;
 const COSTS = { custom: '自訂', market: '依市場', none: '不計' };
 
@@ -95,16 +95,25 @@ interface PropertyDefaults {
   feePercent: string;
 }
 
+/** The first and the last day to test on, as a date field writes them. */
+export const PERIOD_INPUTS = {
+  startDate: { default: '2015-01-01', kind: 'text', label: '開始日' },
+  endDate: { default: '', kind: 'text', label: '結束日（空白＝最新）' },
+} satisfies Inputs;
+
 /**
- * The settings TradingView keeps under "Properties". Amounts are texts: the legend writes out the
- * first numbers among an indicator's settings, and those are to be the strategy's own. Every trade is
- * for the same money, a share of the initial capital, unless it is set otherwise.
+ * The settings TradingView keeps under "Properties", after the days to test on. The settings from
+ * these on have a tab to themselves, so a strategy lists what it reads the market by before them.
+ * Amounts are texts: the legend writes out the first numbers among an indicator's settings, and those
+ * are to be the strategy's own. Every trade is for the same share of what the account is worth by
+ * then, unless it is set otherwise.
  */
 export const describeProperties = ({ capital, costs, feePercent }: PropertyDefaults) =>
   ({
+    ...PERIOD_INPUTS,
     capital: { default: capital, kind: 'text', label: '初始資金' },
-    entrySize: { default: '15', kind: 'text', label: '每次下單' },
-    entryUnit: { default: '初始資金 %', label: '下單單位', options: Object.keys(SIZE_UNITS) },
+    tradeSize: { default: '15', kind: 'text', label: '每次下單' },
+    tradeUnit: { default: '當前資金水位 %', label: '下單單位', options: Object.keys(SIZE_UNITS) },
     costs: { default: costs, label: '交易成本', options: Object.values(COSTS) },
     feePercent: { default: feePercent, kind: 'text', label: '自訂：手續費 %（買賣都收）' },
     taxPercent: { default: '0', kind: 'text', label: '自訂：交易稅 %（賣出收）' },
@@ -113,29 +122,21 @@ export const describeProperties = ({ capital, costs, feePercent }: PropertyDefau
 
 type Properties = InputsOf<ReturnType<typeof describeProperties>>;
 
-/** The days a strategy may open trades on. */
-export const describePeriod = ({ from, to }: { from: string; to: string }) =>
-  ({
-    from: { default: from, kind: 'text', label: '回測起日（年-月-日）' },
-    to: { default: to, kind: 'text', label: '回測迄日（年-月-日）' },
-  }) satisfies Inputs;
-
 const readAmount = (text: string): number => {
   const amount = Number(text.replaceAll(',', ''));
   return Number.isFinite(amount) ? Math.max(0, amount) : 0;
 };
 
-/** Tells whether a bar is within the days set. A day left out or misspelt sets no limit. */
-export const createPeriodCheck = ({
-  from,
-  to,
-}: {
-  from: string;
-  to: string;
-}): ((time: number) => boolean) => {
-  const start = Date.parse(from);
-  const end = Date.parse(to) + DAY;
-  return (time) => !(time < start) && !(time >= end);
+/** Where the bars of the days set start and end. A day left out sets no limit. */
+const findPeriod = (
+  bars: DataSeries,
+  { endDate, startDate }: Pick<Properties, 'endDate' | 'startDate'>,
+): [start: number, end: number] => {
+  const from = Date.parse(startDate);
+  const until = Date.parse(endDate) + DAY;
+  const start = bars.findIndex(({ time }) => !(time < from));
+  const end = bars.findIndex(({ time }) => time >= until);
+  return [start < 0 ? bars.length : start, end < 0 ? bars.length : end];
 };
 
 /** The orders that close a position so far from its entry. A percentage of 0 is none. */
@@ -155,7 +156,7 @@ export const protect = (
 };
 
 const readRules = (
-  { capital, costs, entrySize, entryUnit, feePercent, slippage, taxPercent }: Properties,
+  { capital, costs, feePercent, slippage, taxPercent, tradeSize, tradeUnit }: Properties,
   symbol: IndicatorConfig['symbol'],
 ): AccountRules => {
   const custom = { feePercent: readAmount(feePercent), taxPercent: readAmount(taxPercent) };
@@ -168,13 +169,13 @@ const readRules = (
     getSlippage: (price) => (steps > 0 ? steps * getPriceStep(symbol, price) : 0),
     pointValue: symbol?.pointValue ?? 1,
     size: {
-      amount: readAmount(entrySize),
-      unit: SIZE_UNITS[entryUnit as keyof typeof SIZE_UNITS],
+      amount: readAmount(tradeSize),
+      unit: SIZE_UNITS[tradeUnit as keyof typeof SIZE_UNITS],
     },
   };
 };
 
-/** A strategy on the chart, traded over the bars loaded. */
+/** A strategy on the chart, traded over its period. The bars before that are there to warm up on. */
 class StrategyIndicator extends IndicatorBase {
   readonly connect: IndicatorPlugin['connect'];
   override descriptor: IndicatorDescriptor;
@@ -214,9 +215,8 @@ class StrategyIndicator extends IndicatorBase {
   override calculate(bars: DataSeries, config: IndicatorConfig): IndicatorOutput {
     const values = new IndicatorValueMap();
     const { instanceId, interval, symbol } = config;
-    const last = bars.at(-1);
     const empty = { series: bars.map(() => null), values };
-    if (!last || !symbol?.symbol || !interval) {
+    if (bars.length === 0 || !symbol?.symbol || !interval) {
       return empty;
     }
     const inputs = { ...this.descriptor.defaultConfig, ...config.params };
@@ -226,47 +226,52 @@ class StrategyIndicator extends IndicatorBase {
       return { ...empty, pending: true };
     }
     const { decide, draw, lines = {}, looks = {}, mark, note, palette } = plan;
-    const rules = readRules(inputs as unknown as Properties, symbol);
-    const backtest = runBacktest(bars, decide, rules);
+    const properties = inputs as unknown as Properties;
+    const rules = readRules(properties, symbol);
+    const [start, end] = findPeriod(bars, properties);
+    const period = bars.slice(start, end);
+    const backtest = runBacktest(
+      period,
+      (index, position) => decide(start + index, position),
+      rules,
+    );
     const result: StrategyResult = {
       backtest,
-      bars: bars.length,
+      bars: period.length,
+      barsBefore: start,
       capital: rules.capital,
       currency: symbol.currency ?? '',
-      from: bars[0].time,
+      from: period.at(0)?.time,
       hasDividends: symbol.type === 'stock' || symbol.type === 'etf',
       instanceId,
-      lastClose: last.close,
+      lastClose: period.at(-1)?.close ?? 0,
       name: this.definition.name,
       note,
       symbol: symbol.symbol,
       timeframe: interval,
       timeZone: getCalendarZone(config),
-      to: last.time,
+      to: period.at(-1)?.time,
     };
     this.store.publish(result);
 
-    const fills = new Set(
-      backtest.orders.map(({ bar, isBuy, isEntry }) => {
-        const entry = isBuy ? 'bought' : 'sold';
-        return `${isEntry ? entry : 'exited'}:${bar}`;
-      }),
-    );
+    const orders = backtest.orders.map((order) => ({ ...order, bar: start + order.bar }));
+    const fills = Map.groupBy(orders, ({ bar }) => bar);
     const drawn = Object.entries(lines);
     const hidden = Object.entries(looks);
     const series = bars.map(({ time }, index) => {
-      const look: IndicatorValue = {};
-      for (const [key, column] of hidden) {
-        look[key] = column[index];
+      const point: IndicatorValue = { ...shown?.series?.[index], bought: 0, exited: 0, sold: 0 };
+      for (const { isBuy, isEntry } of fills.get(index) ?? []) {
+        const entry = isBuy ? 'bought' : 'sold';
+        point[isEntry ? entry : 'exited'] = 1;
       }
-      const point: IndicatorValue = Object.assign(Object.create(look), shown?.series?.[index]);
       for (const [key, column] of drawn) {
         if (column[index] !== undefined) {
           point[key] = column[index];
         }
       }
-      for (const { key } of FILLS) {
-        point[key] = fills.has(`${key}:${index}`) ? 1 : 0;
+      for (const [key, column] of hidden) {
+        // Read by its key, but not listed with the others.
+        Object.defineProperty(point, key, { value: column[index] });
       }
       values.set(time, point);
       return point;
@@ -274,7 +279,7 @@ class StrategyIndicator extends IndicatorBase {
     return {
       drawings: [...(shown?.drawings ?? []), ...(draw?.(result) ?? [])],
       meta: {
-        marks: mark?.(backtest.orders).map((order) => ({
+        marks: mark?.(orders).map((order) => ({
           ...order,
           written: [order.bar - 1, order.bar]
             .filter((bar) => this.isWrittenAt(shown?.series?.[bar], order.isBuy))

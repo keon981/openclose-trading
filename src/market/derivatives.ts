@@ -105,6 +105,8 @@ export interface PutCallRatio {
 /** How the futures and options market stands after its newest day. */
 export interface DerivativesDay {
   contracts: FuturesContractDay[];
+  /** Whether newer days are missing because the source has no requests left. */
+  isLimited: boolean;
   largeTraders: LargeTraderPosition[];
   /** Every day known, oldest first. */
   ratios: PutCallRatio[];

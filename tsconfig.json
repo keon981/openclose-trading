@@ -17,13 +17,14 @@
     "skipLibCheck": true,
     "strict": true,
     "target": "ES2022",
-    "types": ["vite/client", "void/env"]
+    "types": ["vite/client", "void/env", "node"]
   },
   "include": [
     ".fate/**/*.ts",
     ".void/**/*.d.ts",
     "db/**/*.ts",
     "durable-objects/**/*.ts",
+    "fubon/**/*.ts",
     "pages/**/*.ts",
     "pages/**/*.tsx",
     "routes/**/*.ts",

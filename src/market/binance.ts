@@ -1,10 +1,27 @@
-import type { Bar, BarsQuery, Instrument, QuoteSnapshot } from './types.ts';
+import type { Bar, BarsQuery, Instrument, QuoteSnapshot, Timeframe } from './types.ts';
 
 /** Binance's public market data host: no key, no account. */
 const API = 'https://data-api.binance.vision/api/v3';
 
 /** The most bars one request returns. */
 const MAX_BARS = 1000;
+
+/** Nothing was traded there before. */
+const OPENING = Date.UTC(2017, 6, 1);
+
+const MINUTE = 60_000;
+
+/** A month is taken for its longest. */
+const INTERVAL_MINUTES: Record<Timeframe, number> = {
+  '1M': 31 * 24 * 60,
+  '1d': 24 * 60,
+  '1h': 60,
+  '1m': 1,
+  '1w': 7 * 24 * 60,
+  '15m': 15,
+  '30m': 30,
+  '5m': 5,
+};
 
 /** Open time, open, high, low, close, volume, then fields this app has no use for. */
 type Kline = [number, string, string, string, string, string, ...unknown[]];
@@ -57,13 +74,33 @@ export const fetchBinanceBars = async ({
   instrument,
   timeframe,
 }: BarsQuery): Promise<Bar[]> => {
-  const klines = await request<Kline[]>('klines', {
-    interval: timeframe,
-    limit: String(Math.min(countBack, MAX_BARS)),
-    symbol: instrument.sourceSymbol,
-    ...(before === undefined ? {} : { endTime: String(before - 1) }),
-  });
-  return klines.map(toBar);
+  const fetchPage = (params: Record<string, string>): Promise<Kline[]> =>
+    request('klines', { interval: timeframe, symbol: instrument.sourceSymbol, ...params });
+
+  if (countBack <= MAX_BARS) {
+    const klines = await fetchPage({
+      limit: String(countBack),
+      ...(before === undefined ? {} : { endTime: String(before - 1) }),
+    });
+    return klines.map(toBar);
+  }
+  // It trades around the clock, so where a page starts is known without the one after it.
+  const span = MAX_BARS * INTERVAL_MINUTES[timeframe] * MINUTE;
+  const pages: Promise<Kline[]>[] = [];
+  for (
+    let end = before ?? Date.now();
+    end > OPENING && pages.length * MAX_BARS < countBack;
+    end -= span
+  ) {
+    pages.unshift(
+      fetchPage({
+        endTime: String(end - 1),
+        limit: String(MAX_BARS),
+        startTime: String(Math.max(OPENING, end - span)),
+      }),
+    );
+  }
+  return (await Promise.all(pages)).flat().map(toBar).slice(-countBack);
 };
 
 export const toQuoteSnapshot = (ticker: Ticker): QuoteSnapshot => ({

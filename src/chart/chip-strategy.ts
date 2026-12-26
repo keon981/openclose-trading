@@ -3,13 +3,13 @@ import {
   CHIP_INVESTORS,
   findInvestor,
   getNet,
+  hasFlows,
   listStreaks,
   type ChipDay,
 } from '../market/chips.ts';
-import { fetchChipDays, findChipSource } from './chip-indicators.ts';
+import { chipLoader, findChipSource } from './chip-indicators.ts';
 import { COMMON_INPUTS, planTrades } from './classic-strategies.ts';
 import { getBarDate, writeNote } from './daily-indicator.ts';
-import { DayLoader } from './day-loader.ts';
 import { showStatus } from './strategy-status.ts';
 
 const INPUTS = {
@@ -18,8 +18,6 @@ const INPUTS = {
   investor: { default: '外資', label: '對象', options: CHIP_INVESTORS.map(({ name }) => name) },
   ...COMMON_INPUTS,
 } satisfies Record<string, DefinedIndicatorInput>;
-
-const loader = new DayLoader(fetchChipDays);
 
 /** How many of the days had their figures out when each bar opened: a day's come out after it. */
 const countKnownDays = (bars: DataSeries, days: ChipDay[], config: IndicatorConfig): number[] => {
@@ -43,7 +41,7 @@ const findStreaks = (streaks: number[], known: number[], length: number): boolea
 
 /** Goes along with an institution that keeps on buying a Taiwan stock, or selling it. */
 export const CHIP_STRATEGY = showStatus({
-  connect: (host) => loader.connect(host),
+  connect: (host) => chipLoader.connect(host),
   id: 'institution-strategy',
   inputs: INPUTS,
   name: '法人連買連賣策略',
@@ -53,19 +51,19 @@ export const CHIP_STRATEGY = showStatus({
       const { note } = source;
       return { decide: () => undefined, draw: () => [writeNote(note)], note };
     }
-    const days = loader.read(source.key, config);
-    if (!days) {
+    const known = chipLoader.read(source.key, config);
+    if (!known) {
       return null;
     }
+    const days = known.filter(hasFlows);
     const { buyDays, investor, sellDays } = inputs;
     const bought = listStreaks(days.map((day) => getNet(day, findInvestor(investor))));
     const sold = bought.map((streak) => -streak);
-    const known = countKnownDays(bars, days, config);
+    const counts = countKnownDays(bars, days, config);
     const start = days.at(0)?.date.replaceAll('-', '/');
     return {
       ...planTrades(
-        bars,
-        { long: findStreaks(bought, known, buyDays), short: findStreaks(sold, known, sellDays) },
+        { long: findStreaks(bought, counts, buyDays), short: findStreaks(sold, counts, sellDays) },
         inputs,
       ),
       note: start ? `${investor}買賣超從 ${start} 起` : '還沒有籌碼資料',

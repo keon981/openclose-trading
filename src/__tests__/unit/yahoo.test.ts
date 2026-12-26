@@ -1,7 +1,7 @@
 import type { ChartResultArray } from 'yahoo-finance2/modules/chart';
 import type { Quote } from 'yahoo-finance2/modules/quote';
 import { describe, expect, it, vi } from 'vite-plus/test';
-import type { Bar, BarsQuery, Instrument } from '../../market/types.ts';
+import type { Instrument } from '../../market/types.ts';
 import { fetchYahooBars, toBars, toQuoteSnapshot, type YahooClient } from '../../market/yahoo.ts';
 
 const STOCK: Instrument = {
@@ -173,86 +173,6 @@ describe('fetchYahooBars', () => {
       throw new Error('Too Many Requests');
     });
     await expect(fetchYahooBars(client, query, NOW)).rejects.toThrow('Too Many Requests');
-  });
-});
-
-describe('the days Yahoo leaves out', () => {
-  const NOW = Date.parse('2026-12-24T06:00:00Z');
-  const NOTHING = { close: null, high: null, low: null, open: null, volume: null };
-  const toDay = (day: number, [open, high, low, close]: number[]): Bar => ({
-    close,
-    high,
-    low,
-    open,
-    time: Date.UTC(2026, 11, day),
-    volume: 500,
-  });
-  const officialDays = new Map(
-    [
-      toDay(18, [92, 93, 89, 90]),
-      toDay(21, [91.5, 93.25, 91.15, 93.15]),
-      toDay(22, [92, 92.75, 90.35, 90]),
-    ].map((day) => [day.time, day]),
-  );
-  const load = (
-    rows: ChartRow[],
-    query: Partial<BarsQuery> = {},
-    events: ChartResultArray['events'] = {},
-  ): Promise<Bar[]> => {
-    const chart = async (): Promise<ChartResultArray> => ({ ...toChart(rows), events });
-    return fetchYahooBars(
-      { chart } as unknown as YahooClient,
-      { countBack: 10, instrument: STOCK, officialDays, timeframe: '1d', ...query },
-      NOW,
-    );
-  };
-  const FRIDAY = toRow('2026-12-18T01:00:00Z', { close: 90, high: 93, low: 89, open: 92 });
-  const MONDAY = toRow('2026-12-21T01:00:00Z', NOTHING);
-  const TUESDAY = toRow('2026-12-22T01:00:00Z', { close: 90, high: 92.75, low: 90.35, open: 92 });
-
-  it("should fill them in from the exchange's own prices", async () => {
-    const bars = await load([FRIDAY, MONDAY, TUESDAY]);
-    expect(bars).toHaveLength(3);
-    expect(bars[1]).toEqual(officialDays.get(Date.UTC(2026, 11, 21)));
-  });
-
-  it('should fill in a day of trading that comes as one without', async () => {
-    const flat = toRow('2026-12-21T01:00:00Z', FLAT);
-    expect((await load([FRIDAY, flat, TUESDAY]))[1].close).toBe(93.15);
-  });
-
-  it('should fill in a day that comes without its open alone', async () => {
-    const [, monday] = await load([FRIDAY, toRow('2026-12-21T01:00:00Z', { open: 0 }), TUESDAY]);
-    expect(monday.open).toBe(91.5);
-  });
-
-  it('should have them in their week', async () => {
-    const bars = await load([FRIDAY, MONDAY, TUESDAY], { timeframe: '1w' });
-    expect(bars.map(({ high, open }) => [open, high])).toEqual([
-      [92, 93],
-      [91.5, 93.25],
-    ]);
-  });
-
-  it('should scale them as the splits since scale the day after', async () => {
-    const after = { ...TUESDAY, close: 22.5, high: 23, low: 22, open: 23 };
-    const [, monday] = await load([FRIDAY, MONDAY, after]);
-    expect(monday).toMatchObject({ high: 93.25 / 4, open: 91.5 / 4, volume: 500 });
-  });
-
-  it('should take out a dividend of the day after as it is for the day before', async () => {
-    const rows = [{ ...FRIDAY, adjclose: 81 }, MONDAY, { ...TUESDAY, adjclose: 90 }];
-    const isAdjusted = true;
-    const plain = await load(rows, { isAdjusted });
-    expect(plain[1].close).toBeCloseTo(93.15);
-    const dividends = [{ amount: 9, date: TUESDAY.date }];
-    const paid = await load(rows, { isAdjusted }, { dividends });
-    expect(paid[1].close).toBeCloseTo(93.15 * 0.9);
-  });
-
-  it('should leave them out when the exchange had no trades either', async () => {
-    const bars = await load([FRIDAY, MONDAY, TUESDAY], { officialDays: new Map() });
-    expect(bars).toHaveLength(2);
   });
 });
 

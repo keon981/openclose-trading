@@ -4,6 +4,7 @@ import { createVoidFateLive } from 'void-fate/server';
 import { db, eq } from 'void/db';
 import { z } from 'zod';
 import schema, { watchlist } from '../../db/schema.ts';
+import { dropUnlisted } from '../server/listed.ts';
 import { Root, watchlistDataView } from './views.ts';
 
 interface AppContext {
@@ -37,6 +38,7 @@ export const fateServer = createFateServer({
       input: z.object({ id: z.string().min(1) }),
       resolve: async ({ input }: ResolverOptions<{ id: string }>) => {
         await db.delete(watchlist).where(eq(watchlist.id, input.id));
+        await dropUnlisted();
         return { id: input.id };
       },
       type: 'Watchlist',
@@ -54,6 +56,7 @@ export const fateServer = createFateServer({
           .insert(watchlist)
           .values(input)
           .onConflictDoUpdate({ set: values, target: watchlist.id });
+        await dropUnlisted();
         const saved = await source.resolveById({
           ctx,
           id,

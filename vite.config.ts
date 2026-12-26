@@ -4,12 +4,14 @@ import { voidReact } from '@void/react/plugin';
 import { fate } from 'react-fate/vite';
 import { defineConfig, lazyPlugins } from 'vite-plus';
 import { voidPlugin } from 'void';
+import { fubonBridge } from './fubon/vite-plugin.ts';
 
 const isTest = process.env.NODE_ENV === 'test' || process.env.VITEST;
 
 const GENERATED_FILES = [
   '**/.cloudflare/**',
   '.fate/**',
+  '.fubon/**',
   '.void/**',
   '.void-wrangler.jsonc',
   'db/migrations/**',
@@ -48,7 +50,7 @@ export default defineConfig({
       tailwindcss(),
       ...(isTest
         ? [react({ compiler: true })]
-        : [voidPlugin(), voidReact({ react: { compiler: true } })]),
+        : [fubonBridge(), voidPlugin(), voidReact({ react: { compiler: true } })]),
     ]) ?? []),
     fate({ module: './src/fate/server.ts', transport: 'void' }),
   ],

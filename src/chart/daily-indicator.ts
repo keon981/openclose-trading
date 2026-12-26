@@ -11,7 +11,7 @@ import {
 } from '@tradecanvas/chart';
 import { groupDays, isIntraday } from '../market/bars.ts';
 import { getTradingDate } from '../market/sessions.ts';
-import { DayLoader } from './day-loader.ts';
+import type { DayLoader } from './day-loader.ts';
 
 /** What to load, or what to say when there is nothing to. */
 export type DaysSource = { key: string } | { note: string };
@@ -38,7 +38,7 @@ export const getBarDate = (
 
 /** An indicator of what is only known day by day, which it loads by itself. */
 export abstract class DailyIndicator<Day extends { date: string }> extends IndicatorBase {
-  private readonly loader = new DayLoader<Day>((key) => this.fetchDays(key));
+  protected abstract readonly loader: DayLoader<Day>;
 
   connect(host: IndicatorPluginHost): () => void {
     return this.loader.connect(host);
@@ -76,8 +76,6 @@ export abstract class DailyIndicator<Day extends { date: string }> extends Indic
 
   /** Which figures it shows: the chart's legend only names the kind of indicator. */
   protected abstract describe(config: IndicatorConfig): string;
-
-  protected abstract fetchDays(key: string): Promise<Day[]>;
 
   protected abstract findSource(config: IndicatorConfig): DaysSource;
 

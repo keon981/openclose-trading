@@ -1,6 +1,6 @@
 import { defineHandler } from 'void';
 import { z } from 'zod';
-import { TIMEFRAMES, type Bar } from '../../src/market/types.ts';
+import { TIMEFRAMES, type SourcedBars } from '../../src/market/types.ts';
 import { fail, succeed, type Envelope } from '../../src/rpc/envelope.ts';
 import { loadBars } from '../../src/server/bars.ts';
 import { findInstruments } from '../../src/server/instruments.ts';
@@ -13,7 +13,7 @@ export const GET = defineHandler.withValidator({
     symbol: z.string().min(1),
     timeframe: z.enum(TIMEFRAMES),
   }),
-})(async (_context, { query }): Promise<Envelope<Bar[]>> => {
+})(async (_context, { query }): Promise<Envelope<SourcedBars>> => {
   const { symbol, ...range } = query;
   try {
     const [instrument] = await findInstruments([symbol]);

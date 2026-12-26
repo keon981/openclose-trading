@@ -32,6 +32,10 @@ const LOOKBACK_DAYS = 20;
 export const getTaiwanDate = (now = Date.now()): string =>
   new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Taipei' }).format(now);
 
+/** The time of day in Taiwan, as `14:30:00`. */
+export const getTaiwanClock = (now = Date.now()): string =>
+  new Date(now).toLocaleTimeString('en-GB', { timeZone: 'Asia/Taipei' });
+
 export const addDays = (date: string, days: number): string =>
   new Date(Date.parse(date) + days * 24 * HOUR).toISOString().slice(0, 10);
 
@@ -86,8 +90,7 @@ export const isOlderThan = (last: LastCollection | undefined, hours: number): bo
 /** The newest trading day whose reports are due, when they come out at `publishedAt` Taiwan time. */
 export const findDueDate = async (publishedAt: string, now = Date.now()): Promise<string> => {
   const today = getTaiwanDate(now);
-  const clock = new Date(now).toLocaleTimeString('en-GB', { timeZone: 'Asia/Taipei' });
-  const last = clock >= publishedAt ? today : addDays(today, -1);
+  const last = getTaiwanClock(now) >= publishedAt ? today : addDays(today, -1);
   const [{ date }] = await queryRows<{ date: string }>(sql`
     select max(day)::date::text as date
     from generate_series(

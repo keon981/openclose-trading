@@ -19,6 +19,7 @@ import {
 import { unwrap } from '../rpc/envelope.ts';
 import { formatAmount, formatNumber, formatSigned, getTone } from './figures.ts';
 import { FiguresTable } from './figures-table.tsx';
+import { PanelMessage } from './panel-message.tsx';
 import { useRequest } from './use-request.ts';
 
 type Side = 'call' | 'put';
@@ -154,9 +155,14 @@ function ChainTable({ chain, price }: { chain: OptionChain; price: number | null
 /** Every strike of an option contract, its calls on the left and its puts on the right. */
 export function OptionChainView() {
   const [picked, setPicked] = useState('');
-  const { data: chain } = useRequest(picked, (signal) => fetchOptionChain(picked, signal));
-  if (!chain) {
+  const { data: chain, isLoading } = useRequest(picked, (signal) =>
+    fetchOptionChain(picked, signal),
+  );
+  if (isLoading) {
     return null;
+  }
+  if (!chain) {
+    return <PanelMessage title="選擇權資料抓取失敗">關掉面板再打開，會重新抓一次。</PanelMessage>;
   }
 
   const price = getImpliedPrice(chain.strikes);

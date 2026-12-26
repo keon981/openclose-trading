@@ -1,6 +1,5 @@
 import {
   ta,
-  type DataSeries,
   type DefinedIndicatorInput,
   type IndicatorConfig,
   type IndicatorPlot,
@@ -8,13 +7,7 @@ import {
 import type { Decision, Position } from '../market/backtest.ts';
 import { calculateKd } from '../market/kd.ts';
 import { AVERAGE_TYPES, calculateAverage, getColumns, type Columns } from './moving-average.ts';
-import {
-  createPeriodCheck,
-  describePeriod,
-  describeProperties,
-  protect,
-  type StrategyPlan,
-} from './strategy-indicator.ts';
+import { describeProperties, protect, type StrategyPlan } from './strategy-indicator.ts';
 import { showStatus } from './strategy-status.ts';
 
 type Line = (number | undefined)[];
@@ -189,28 +182,22 @@ const RULES: ClassicStrategy[] = [
 export const DIRECTIONS = { both: '多空都做', long: '只做多', short: '只做空' };
 
 export const COMMON_INPUTS = {
+  ...describeProperties({ capital: '1,000,000', costs: '依市場', feePercent: '0' }),
   direction: { default: DIRECTIONS.both, label: '方向', options: Object.values(DIRECTIONS) },
   takeProfit: { default: '0', kind: 'text', label: '停利 %（0＝不設）' },
   stopLoss: { default: '0', kind: 'text', label: '停損 %（0＝不設）' },
-  ...describePeriod({ from: '', to: '' }),
-  ...describeProperties({ capital: '1,000,000', costs: '依市場', feePercent: '0' }),
 } satisfies Record<string, DefinedIndicatorInput>;
 
 export const planTrades = (
-  bars: DataSeries,
   { leaveLong, leaveShort, lines, long, short }: Signals,
-  inputs: Record<'direction' | 'from' | 'stopLoss' | 'takeProfit' | 'to', string>,
+  inputs: Record<'direction' | 'stopLoss' | 'takeProfit', string>,
 ): StrategyPlan => {
-  const isInPeriod = createPeriodCheck(inputs);
   const percents = {
     stopLoss: Number(inputs.stopLoss) || 0,
     takeProfit: Number(inputs.takeProfit) || 0,
   };
 
   const readSignals = (index: number, position: Position | null): Decision => {
-    if (!isInPeriod(bars[index].time)) {
-      return {};
-    }
     if (long[index] && inputs.direction !== DIRECTIONS.short) {
       return { enter: { note: '做多', side: 'long' } };
     }
@@ -238,6 +225,6 @@ export const CLASSIC_STRATEGIES = RULES.map(({ inputs, read, ...descriptor }) =>
     ...descriptor,
     inputs: { ...inputs, ...COMMON_INPUTS },
     plan: (bars, values, { params }) =>
-      planTrades(bars, read(getColumns(bars), { ...values, ...params }), values),
+      planTrades(read(getColumns(bars), { ...values, ...params }), values),
   }),
 );

@@ -4,6 +4,7 @@ import type { Quote } from '../fate/views.ts';
 import { MarketPanel } from '../panel/market-panel.tsx';
 import type { StoredLayoutSummary } from '../rpc/personal-data.ts';
 import { BacktestStore } from './backtest-store.ts';
+import { LiveRefusal } from './live-refusal.tsx';
 import { createMarketWidget, type MarketWidget } from './market-widget.ts';
 import { QuoteBridge } from './quote-bridge.tsx';
 import { isDarkTheme, readTheme, storeTheme } from './theme.ts';
@@ -31,6 +32,8 @@ export function MarketChart({ lastLayout, lists, onListsChange }: MarketChartPro
   const [symbol, setSymbol] = useState(start.symbol);
   const [listed, setListed] = useState(start.activeList.symbols);
   const [theme, setTheme] = useState(start.theme);
+  const [isLive, setIsLive] = useState(false);
+  const [refusal, setRefusal] = useState<string>();
   const symbols = useMemo(() => [...new Set([symbol, ...listed])], [listed, symbol]);
 
   useEffect(() => {
@@ -51,6 +54,7 @@ export function MarketChart({ lastLayout, lists, onListsChange }: MarketChartPro
         setListed(next.find(({ id }) => id === activeId)?.symbols ?? []);
         onListsChange(next);
       },
+      onLiveToggle: () => setIsLive((current) => !current),
       onSymbolChange: setSymbol,
       onThemeChange: setTheme,
     });
@@ -61,6 +65,18 @@ export function MarketChart({ lastLayout, lists, onListsChange }: MarketChartPro
     };
   }, [backtests, onListsChange, start]);
 
+  const isLiveShown = useRef(false);
+  useEffect(() => {
+    if (isLiveShown.current !== isLive) {
+      isLiveShown.current = isLive;
+      widget.current?.setLive(isLive);
+    }
+  }, [isLive]);
+
+  const refuseLive = useCallback((reason: string) => {
+    setIsLive(false);
+    setRefusal(reason);
+  }, []);
   const reportOutage = useCallback(() => widget.current?.reportOutage(), []);
   const showQuote = useCallback((quote: Quote) => widget.current?.showQuote(quote), []);
 
@@ -70,16 +86,22 @@ export function MarketChart({ lastLayout, lists, onListsChange }: MarketChartPro
         backtests={backtests}
         chart={<div className="h-full" ref={container} />}
         listed={listed}
-        onHistoryLoad={async () => widget.current?.loadHistory()}
+        onBacktestSettingsOpen={(instanceId) => widget.current?.openBacktestSettings(instanceId)}
         onIndicatorAdd={(id, params) => widget.current?.addIndicator(id, params)}
-        onSettingsOpen={(instanceId) => widget.current?.openIndicatorSettings(instanceId)}
         onSymbolOpen={(id) => widget.current?.openSymbol(id)}
         onTimeOpen={(time) => widget.current?.showTime(time)}
         onWatchlistAdd={(id) => widget.current?.addToWatchlist(id)}
         symbol={symbol}
         theme={theme}
       />
-      <QuoteBridge onOutage={reportOutage} onQuote={showQuote} symbols={symbols} />
+      <QuoteBridge
+        isLive={isLive}
+        onLiveRefuse={refuseLive}
+        onOutage={reportOutage}
+        onQuote={showQuote}
+        symbols={symbols}
+      />
+      <LiveRefusal onClose={() => setRefusal(undefined)} reason={refusal} />
     </>
   );
 }

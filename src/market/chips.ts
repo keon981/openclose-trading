@@ -1,15 +1,26 @@
 import type { HolderDistribution } from './fundamentals.ts';
+import type { Instrument } from './types.ts';
 
 /** A trading day of a Taiwan stock's chips, in lots of 1,000 shares. */
 export interface ChipDay {
   date: string;
-  dealer: number;
-  foreign: number;
+  /** Null, as those of the other two, for a day before the reports of them begin. */
+  dealer: number | null;
+  foreign: number | null;
   /** Null for a day the margin report leaves it out of. */
   margin: number | null;
   short: number | null;
-  trust: number;
+  trust: number | null;
 }
+
+/** A day the trades of the institutions are known of. */
+export type FlowDay = ChipDay & Record<'dealer' | 'foreign' | 'trust', number>;
+
+export const hasFlows = (day: ChipDay): day is FlowDay => day.foreign !== null;
+
+/** Whether the exchanges report who trades it. */
+export const hasChips = ({ market, type }: Pick<Instrument, 'market' | 'type'>): boolean =>
+  market === 'tw' && (type === 'etf' || type === 'stock');
 
 export type ChipInvestor = 'dealer' | 'foreign' | 'total' | 'trust';
 
@@ -25,7 +36,7 @@ export const findInvestor = (name: unknown): ChipInvestor =>
   CHIP_INVESTORS.find((investor) => investor.name === name)?.id ?? 'total';
 
 /** The lots an investor bought in a day, less those it sold. */
-export const getNet = (day: ChipDay, investor: ChipInvestor): number =>
+export const getNet = (day: FlowDay, investor: ChipInvestor): number =>
   investor === 'total' ? day.dealer + day.foreign + day.trust : day[investor];
 
 /** How many days in a row it was bought, or sold as a negative number, up to each of the days. */

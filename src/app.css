@@ -83,6 +83,15 @@ body {
   }
 }
 
+/* The days a strategy is tested on. */
+:root .tcw-indi-input[type='date'] {
+  width: 8.5rem;
+
+  [data-tcw-theme='dark'] & {
+    color-scheme: dark;
+  }
+}
+
 /* That row has each line's switch and colour: the style tab's own would say otherwise. */
 :root .tcw-indi-plot[data-plot^='MA'] :is(.tcw-indi-color, [type='checkbox']) {
   display: none;

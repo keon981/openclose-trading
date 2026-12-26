@@ -1,4 +1,4 @@
-import { Suspense, useEffect, useState } from 'react';
+import { Suspense, useEffect, useRef, useState } from 'react';
 import { useLiveView, useRequest, view, type ViewRef } from 'react-fate';
 import { fetch } from 'void/client';
 import type { Quote } from '../fate/views.ts';
@@ -6,6 +6,10 @@ import type { SymbolMatch } from '../market/types.ts';
 import { unwrap } from '../rpc/envelope.ts';
 
 interface QuoteBridgeProps {
+  /** Whether the stocks of Taiwan are to be live. */
+  isLive: boolean;
+  /** The server cannot keep them live. */
+  onLiveRefuse: (reason: string) => void;
   onOutage: () => void;
   onQuote: (quote: Quote) => void;
   symbols: string[];
@@ -13,6 +17,8 @@ interface QuoteBridgeProps {
 
 /** The server stops polling a symbol 90 seconds after the last page asked for it. */
 const RENEW_EVERY = 30_000;
+/** While live, a page asks more often: that is how it learns that the broker refused. */
+const RENEW_LIVE_EVERY = 5000;
 
 const QuoteView = view<Quote>()({
   change: true,
@@ -57,18 +63,31 @@ function WatchlistNames({ items }: { items: SymbolMatch[] }) {
 }
 
 /** Has the server poll `symbols` and hands every price it pushes to `onQuote`. */
-export function QuoteBridge({ onOutage, onQuote, symbols }: QuoteBridgeProps) {
+export function QuoteBridge({
+  isLive,
+  onLiveRefuse,
+  onOutage,
+  onQuote,
+  symbols,
+}: QuoteBridgeProps) {
   const [items, setItems] = useState<SymbolMatch[]>([]);
+  const isOpening = useRef(true);
+  const isLiveKnown = useRef(false);
 
   useEffect(() => {
     let isCurrent = true;
     const renew = async (): Promise<void> => {
       try {
-        const known = unwrap(
-          await fetch('/api/watch-quotes', { body: { symbols }, method: 'POST' }),
-        );
+        const live = isLive ? (isLiveKnown.current ? 'keep' : 'start') : 'off';
+        const body = { isOpening: isOpening.current, live, symbols } as const;
+        const known = unwrap(await fetch('/api/watch-quotes', { body, method: 'POST' }));
+        isOpening.current = false;
         if (isCurrent) {
-          setItems(known);
+          isLiveKnown.current = isLive;
+          setItems(known.items);
+          if (known.refusal) {
+            onLiveRefuse(known.refusal);
+          }
         }
       } catch (error) {
         console.warn('Quotes are not coming in:', error);
@@ -78,12 +97,12 @@ export function QuoteBridge({ onOutage, onQuote, symbols }: QuoteBridgeProps) {
       }
     };
     void renew();
-    const timer = setInterval(() => void renew(), RENEW_EVERY);
+    const timer = setInterval(() => void renew(), isLive ? RENEW_LIVE_EVERY : RENEW_EVERY);
     return () => {
       isCurrent = false;
       clearInterval(timer);
     };
-  }, [onOutage, symbols]);
+  }, [isLive, onLiveRefuse, onOutage, symbols]);
 
   return (
     <>

@@ -52,6 +52,20 @@ export interface QuoteSnapshot {
   volume: number | null;
 }
 
+export type BarSource = 'binance' | 'finmind' | 'fubon' | 'fugle' | 'yahoo';
+
+/** Bars with where they are from. */
+export interface SourcedBars {
+  bars: Bar[];
+  /** Whether newer bars are missing because the source has no requests left. */
+  isLimited?: boolean;
+  /** Whether another source stands in for the usual one, which has no requests left for now. */
+  isStandIn: boolean;
+  /** Why another one stands in, for the user. */
+  reason?: string;
+  source: BarSource;
+}
+
 export interface BarsQuery {
   /** Only bars older than this. */
   before?: number;
@@ -59,7 +73,5 @@ export interface BarsQuery {
   instrument: Instrument;
   /** Whether older prices are lowered by the dividends paid since. */
   isAdjusted?: boolean;
-  /** The exchange's own days by their date, to take the place of those the source leaves out. */
-  officialDays?: Map<number, Bar>;
   timeframe: Timeframe;
 }

@@ -4,7 +4,7 @@ import {
   fetchBinanceInstruments,
   toQuoteSnapshot,
 } from '../../market/binance.ts';
-import type { Instrument } from '../../market/types.ts';
+import type { Instrument, Timeframe } from '../../market/types.ts';
 
 const BITCOIN: Instrument = {
   currency: 'USDT',
@@ -38,20 +38,39 @@ describe('fetchBinanceBars', () => {
     expect(bars).toEqual([{ close: 2, high: 2.5, low: 0.5, open: 1.5, time: 1000, volume: 12.25 }]);
   });
 
-  it('should ask for the bars before a time, and never for more than one request holds', async () => {
+  it('should ask for the bars before a time', async () => {
     const getParams = answerWith([]);
-    await fetchBinanceBars({
-      before: 5000,
-      countBack: 3000,
-      instrument: BITCOIN,
-      timeframe: '1M',
-    });
+    await fetchBinanceBars({ before: 5000, countBack: 1000, instrument: BITCOIN, timeframe: '1M' });
     expect(Object.fromEntries(getParams())).toEqual({
       endTime: '4999',
       interval: '1M',
       limit: '1000',
       symbol: 'BTCUSDT',
     });
+  });
+
+  it('should ask for more than one request holds all at once, and put them in order', async () => {
+    const hour = 3_600_000;
+    const answer = vi.fn<(url: string) => Promise<Response>>(async (url) => {
+      const time = Number(new URL(url).searchParams.get('startTime'));
+      return Response.json([[time, '1', '1', '1', '1', '1']]);
+    });
+    vi.stubGlobal('fetch', answer);
+    const fetchTimes = async (before: number, timeframe: Timeframe): Promise<number[]> => {
+      const query = { before, countBack: 3000, instrument: BITCOIN, timeframe };
+      return (await fetchBinanceBars(query)).map(({ time }) => time);
+    };
+    const before = Date.UTC(2026, 0, 1);
+    expect(await fetchTimes(before, '1h')).toEqual([
+      before - 3000 * hour,
+      before - 2000 * hour,
+      before - 1000 * hour,
+    ]);
+    expect(new URL(answer.mock.calls[1][0]).searchParams.get('endTime')).toBe(
+      String(before - 1000 * hour - 1),
+    );
+    // There is nothing to ask for from before it opened.
+    expect(await fetchTimes(before, '1w')).toEqual([Date.UTC(2017, 6, 1)]);
   });
 
   it('should fail when the exchange refuses', async () => {

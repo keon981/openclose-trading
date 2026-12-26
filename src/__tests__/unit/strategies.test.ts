@@ -2,6 +2,7 @@ import type { IndicatorConfig, IndicatorOutput } from '@tradecanvas/chart';
 import { describe, expect, it } from 'vite-plus/test';
 import { BacktestStore, type StrategyResult } from '../../chart/backtest-store.ts';
 import { STRATEGIES } from '../../chart/strategies.ts';
+import type { OrderMark } from '../../chart/order-marks.ts';
 import { createStrategy } from '../../chart/strategy-indicator.ts';
 import type { Order } from '../../market/backtest.ts';
 import type { Bar } from '../../market/types.ts';
@@ -22,11 +23,17 @@ const makeBars = (closes: number[]): Bar[] =>
     volume: 1,
   }));
 
+/** The orders' bars are counted from the start of the period, the marks' from that of the chart. */
 const run = (
   id: string,
   bars: Bar[],
   params: IndicatorConfig['params'] = {},
-): { orders: Order[]; output: IndicatorOutput; result: StrategyResult | undefined } => {
+): {
+  marks: OrderMark[];
+  orders: Order[];
+  output: IndicatorOutput;
+  result: StrategyResult | undefined;
+} => {
   const definition = STRATEGIES.find((strategy) => strategy.id === id);
   if (!definition) {
     throw new Error(`No strategy ${id}`);
@@ -40,10 +47,11 @@ const run = (
     symbol: { currency: 'USD', symbol: 'TEST', type: 'stock' },
   });
   const result = store.getSnapshot().get('one');
-  return { orders: result?.backtest.orders ?? [], output, result };
+  const marks = (output.meta?.marks ?? []) as OrderMark[];
+  return { marks, orders: result?.backtest.orders ?? [], output, result };
 };
 
-const describeOrders = (orders: Order[]): [number, string][] =>
+const describeOrders = (orders: Pick<Order, 'bar' | 'note'>[]): [number, string][] =>
   orders.map(({ bar, note }) => [bar, note]);
 
 /** Up from the fourth bar and down from the eighth. */
@@ -62,16 +70,40 @@ describe('the strategies', () => {
     }
   });
 
-  it('should each put 15% of the initial capital in a trade, whatever came of those before', () => {
+  it('should each put 15% of what the account is worth by then in a trade', () => {
     const counts = STRATEGIES.map(({ id }) => {
       const { result } = run(id, BTC_PERP_30M);
-      const { backtest, capital } = result ?? { backtest: { trades: [] }, capital: 0 };
-      for (const { entry, quantity } of backtest.trades) {
-        expect(quantity * BTC_PERP_30M[entry.bar - 1].close).toBeCloseTo(capital * 0.15, 6);
-      }
-      return backtest.trades.length;
+      const { equity, trades } = result?.backtest ?? { equity: [], trades: [] };
+      const worths = trades.map(({ entry, quantity }) => {
+        const worth = equity[entry.bar - 1].equity;
+        expect(quantity * BTC_PERP_30M[entry.bar - 1].close).toBeCloseTo(worth * 0.15, 6);
+        return worth;
+      });
+      return new Set(worths).size;
     });
     expect(counts.filter((count) => count > 1).length).toBeGreaterThan(5);
+  });
+
+  it('should put the same money in every trade when that is asked for', () => {
+    const { result } = run('ma-cross-strategy', BTC_PERP_30M, { tradeUnit: '初始資金 %' });
+    const { trades } = result?.backtest ?? { trades: [] };
+    expect(trades.length).toBeGreaterThan(5);
+    for (const { entry, quantity } of trades) {
+      expect(quantity * BTC_PERP_30M[entry.bar - 1].close).toBeCloseTo(150_000, 6);
+    }
+  });
+
+  it('should each be tested from 2015 on, on what came before as well', () => {
+    const before = makeBars(HILL.map(({ close }) => close)).map((bar, index) => ({
+      ...bar,
+      time: Date.UTC(2014, 11, 27) + index * DAY,
+    }));
+    for (const { id } of STRATEGIES) {
+      const { output, result } = run(id, before);
+      expect(output.series).toHaveLength(14);
+      expect(result).toMatchObject({ bars: 9, barsBefore: 5, from: Date.UTC(2015, 0, 1) });
+      expect(result?.backtest.equity).toHaveLength(9);
+    }
   });
 
   it('should do nothing without bars or a symbol', () => {
@@ -131,13 +163,32 @@ describe('a classic strategy', () => {
     expect(describeOrders(short.orders)).toEqual([[9, '做空']]);
   });
 
-  it('should decide on nothing outside the days set', () => {
-    const late = run('ma-cross-strategy', HILL, { ...CROSS, from: '2026-01-06' });
-    expect(describeOrders(late.orders)).toEqual([[9, '做空']]);
-    const early = run('ma-cross-strategy', HILL, { ...CROSS, to: '2026-01-05' });
+  it('should trade on the days set alone, on lines that go further back', () => {
+    const late = run('ma-cross-strategy', HILL, { ...CROSS, startDate: '2026-01-06' });
+    expect(late.result).toMatchObject({ bars: 9, barsBefore: 5, from: HILL[5].time });
+    expect(describeOrders(late.orders)).toEqual([[4, '做空']]);
+    expect(describeOrders(late.marks)).toEqual([[9, '做空']]);
+    expect(late.output.series?.map((point) => point?.sold)).toEqual(
+      HILL.map((_bar, index) => (index === 9 ? 1 : 0)),
+    );
+    expect(late.output.series?.[4]).toMatchObject({ fast: 12 });
+
+    const early = run('ma-cross-strategy', HILL, { ...CROSS, endDate: '2026-01-07' });
+    expect(early.result).toMatchObject({ bars: 7, lastClose: 16, to: HILL[6].time });
     expect(describeOrders(early.orders)).toEqual([[5, '做多']]);
-    const misspelt = run('ma-cross-strategy', HILL, { ...CROSS, from: '2026-13-41' });
-    expect(misspelt.orders).toHaveLength(2);
+    // Still held at the end, at the last close of the days set.
+    expect(early.result?.backtest.trades[0]).toMatchObject({ exit: null });
+    expect(early.result?.backtest.trades[0].profitPercent).toBeCloseTo((16 / 14 - 1) * 100, 10);
+  });
+
+  it('should take a day left out as no limit, and stand days without any bars', () => {
+    expect(run('ma-cross-strategy', HILL, { ...CROSS, startDate: '' }).orders).toHaveLength(2);
+    const { output, result } = run('ma-cross-strategy', HILL, { ...CROSS, endDate: '2025-06-30' });
+    expect(result).toMatchObject({ bars: 0, barsBefore: 0, from: undefined, to: undefined });
+    expect(result?.backtest.orders).toEqual([]);
+    expect(output.series).toHaveLength(14);
+    const ahead = run('ma-cross-strategy', HILL, { ...CROSS, startDate: '2030-01-01' });
+    expect(ahead.result).toMatchObject({ bars: 0, barsBefore: 14 });
   });
 
   it('should take its profit and stop its loss so far from the entry', () => {
@@ -153,9 +204,9 @@ describe('a classic strategy', () => {
       capital: '1,400',
       costs: '自訂',
       feePercent: '1',
-      entrySize: '1',
-      entryUnit: '數量',
       slippage: '100',
+      tradeSize: '1',
+      tradeUnit: '數量',
     });
     expect(result?.capital).toBe(1400);
     expect(result?.backtest.trades[0]).toMatchObject({ entry: { price: 15 }, quantity: 1 });

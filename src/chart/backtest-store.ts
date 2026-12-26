@@ -1,12 +1,17 @@
 import type { Backtest } from '../market/backtest.ts';
 
-/** What a strategy on the chart did over the bars loaded. */
+/** What a strategy on the chart did over its period. */
 export interface StrategyResult {
+  /** Its bars are counted from the start of the period. */
   backtest: Backtest;
+  /** In the period. */
   bars: number;
+  /** On the chart before the period. */
+  barsBefore: number;
   capital: number;
   currency: string;
-  from: number;
+  /** The first bar of the period, unless there is none in it. */
+  from?: number;
   /** Whether its prices fall as dividends are paid out, unless the chart adjusts them. */
   hasDividends: boolean;
   instanceId: string;
@@ -17,7 +22,7 @@ export interface StrategyResult {
   symbol: string;
   timeframe: string;
   timeZone: string;
-  to: number;
+  to?: number;
 }
 
 type Results = ReadonlyMap<string, StrategyResult>;
@@ -25,7 +30,11 @@ type Results = ReadonlyMap<string, StrategyResult>;
 /** Takes the results from the strategies on the chart to the panel that shows them. */
 export class BacktestStore {
   private readonly listeners = new Set<() => void>();
+  private isLoading = false;
   private results: Results = new Map();
+
+  /** Whether older bars are on their way, and other results with them. */
+  readonly getIsLoading = (): boolean => this.isLoading;
 
   readonly getSnapshot = (): Results => this.results;
 
@@ -45,8 +54,17 @@ export class BacktestStore {
     }
   }
 
+  setLoading(isLoading: boolean): void {
+    this.isLoading = isLoading;
+    this.notify();
+  }
+
   private change(results: Results): void {
     this.results = results;
+    this.notify();
+  }
+
+  private notify(): void {
     this.listeners.forEach((listener) => listener());
   }
 }

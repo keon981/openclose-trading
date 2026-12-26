@@ -6,8 +6,8 @@ import { ToggleGroup, ToggleGroupItem } from '#components/ui/toggle-group';
 import type { BacktestStore } from '../chart/backtest-store.ts';
 import { BacktestPanel } from './backtest-panel.tsx';
 import { ChipsPanel } from './chips-panel.tsx';
-import { CollectionNote } from './collection-note.tsx';
 import { DerivativesPanel } from './derivatives-panel.tsx';
+import { FundamentalsPanel } from './fundamentals-panel.tsx';
 import { ScreenerPanel } from './screener-panel.tsx';
 
 export interface TabProps {
@@ -15,11 +15,9 @@ export interface TabProps {
   backtests: BacktestStore;
   /** The symbols of the open watchlist. */
   listed: string[];
-  /** Loads the bars from before those on the chart. */
-  onHistoryLoad: () => Promise<void>;
+  /** Opens the settings of the backtest of a strategy on the chart. */
+  onBacktestSettingsOpen: (instanceId: string) => void;
   onIndicatorAdd: (id: string, params?: IndicatorParamValues) => void;
-  /** Opens the settings of an indicator on the chart. */
-  onSettingsOpen: (instanceId: string) => void;
   onSymbolOpen: (symbol: string) => void;
   /** Scrolls the chart to a time. */
   onTimeOpen: (time: number) => void;
@@ -36,6 +34,7 @@ interface MarketPanelProps extends TabProps {
 const TABS = [
   { content: ScreenerPanel, id: 'screener', label: '選股' },
   { content: ChipsPanel, id: 'chips', label: '籌碼' },
+  { content: FundamentalsPanel, id: 'fundamentals', label: '基本面' },
   { content: DerivativesPanel, id: 'derivatives', label: '期權' },
   { content: BacktestPanel, id: 'backtest', label: '回測' },
 ];
@@ -114,7 +113,6 @@ export function MarketPanel({ chart, ...tabProps }: MarketPanelProps) {
             </ToggleGroupItem>
           ))}
         </ToggleGroup>
-        <CollectionNote />
       </div>
     </div>
   );

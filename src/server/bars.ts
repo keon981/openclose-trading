@@ -1,46 +1,31 @@
-import { sql } from 'void/db';
-import { dailyPrice } from '../../db/schema.ts';
+import { BarRetry } from '../../durable-objects/bar-retry.ts';
 import { isIntraday } from '../market/bars.ts';
 import { fetchBinanceBars } from '../market/binance.ts';
+import { getHistoryBroker } from '../market/brokers.ts';
 import { adjustIntradayBars, paysDividends } from '../market/dividends.ts';
-import type { Bar, BarsQuery } from '../market/types.ts';
+import { SourceRefusal } from '../market/source-refusal.ts';
+import { readFuturesSource } from '../market/taiwan-futures.ts';
+import type { Bar, BarsQuery, SourcedBars } from '../market/types.ts';
 import { createYahooClient, fetchDividendFactors, fetchYahooBars } from '../market/yahoo.ts';
+import { loadBrokerBars } from './broker-bars.ts';
 import { createCache } from './cache.ts';
+import { catchUpDerivatives } from './collection/derivative-jobs.ts';
+import { loadDailyBars } from './daily-bars.ts';
 import { loadFuturesBars } from './futures.ts';
-import { queryRows } from './query.ts';
 
 /** The newest bars keep moving; older pages do not. */
 const LATEST_TTL = 3000;
+/** Keeps a chart that is live within the requests a minute left for candles. */
+const LATEST_BROKER_TTL = 4000;
 const HISTORY_TTL = 10 * 60_000;
 
 const rememberBars = createCache<Bar[]>(200);
 const rememberFactors = createCache<Map<number, number>>(50);
 
-/** Taiwan's daily prices as its exchanges reported them, for as far back as they are collected. */
-const loadOfficialDays = async (symbol: string): Promise<Map<number, Bar>> => {
-  const days = await queryRows<Bar>(sql`
-    select close, high, low, open, extract(epoch from date)::float8 * 1000 as time, volume
-    from ${dailyPrice}
-    where symbol = ${symbol} and volume > 0
-  `);
-  return new Map(days.map((day) => [day.time, day]));
-};
-
-const fetchBars = async (query: BarsQuery): Promise<Bar[]> => {
+const fetchBarsOfYahoo = async (query: BarsQuery): Promise<Bar[]> => {
   const { instrument, isAdjusted, timeframe } = query;
-  if (instrument.market === 'crypto') {
-    return fetchBinanceBars(query);
-  }
-  if (instrument.market === 'taifex') {
-    return loadFuturesBars(query);
-  }
   const client = createYahooClient();
-  if (!isIntraday(timeframe)) {
-    const officialDays =
-      instrument.market === 'tw' ? await loadOfficialDays(instrument.id) : undefined;
-    return fetchYahooBars(client, { ...query, officialDays });
-  }
-  if (!isAdjusted) {
+  if (!isAdjusted || !isIntraday(timeframe)) {
     return fetchYahooBars(client, query);
   }
   const [bars, factors] = await Promise.all([
@@ -50,11 +35,69 @@ const fetchBars = async (query: BarsQuery): Promise<Bar[]> => {
   return adjustIntradayBars(bars, factors, instrument);
 };
 
-export const loadBars = async (query: BarsQuery): Promise<Bar[]> => {
+const loadTaiwanDays = async (query: BarsQuery): Promise<SourcedBars> => {
+  const { instrument, isAdjusted = false } = query;
+  const answer = await loadDailyBars({ ...query, isAdjusted });
+  if (answer.isStandIn && !isAdjusted) {
+    await BarRetry.get('main').add(instrument.id);
+  }
+  return answer;
+};
+
+export const loadBars = async (query: BarsQuery): Promise<SourcedBars> => {
   const { before, countBack, instrument, timeframe } = query;
-  const isAdjusted = query.isAdjusted && paysDividends(instrument);
-  const key = [instrument.id, timeframe, countBack, before ?? 'latest', isAdjusted].join('|');
-  return rememberBars(key, before === undefined ? LATEST_TTL : HISTORY_TTL, () =>
-    fetchBars({ ...query, isAdjusted }),
-  );
+  const { id, market } = instrument;
+  // Within the day a Taiwan stock is shown as it traded: no source adjusts those bars.
+  const isAdjusted =
+    query.isAdjusted && paysDividends(instrument) && !(market === 'tw' && isIntraday(timeframe));
+  if (market === 'tw' && timeframe === '1d') {
+    return loadTaiwanDays({ ...query, isAdjusted });
+  }
+
+  const key = [id, timeframe, countBack, before ?? 'latest', isAdjusted].join('|');
+  const load = (
+    fetchBars: (asked: BarsQuery) => Promise<Bar[]>,
+    latestTtl = LATEST_TTL,
+  ): Promise<Bar[]> =>
+    rememberBars(key, before === undefined ? latestTtl : HISTORY_TTL, () =>
+      fetchBars({ ...query, isAdjusted }),
+    );
+  switch (market) {
+    case 'crypto':
+      return { bars: await load(fetchBinanceBars), isStandIn: false, source: 'binance' };
+    case 'taifex': {
+      const { product } = readFuturesSource(instrument);
+      const isLimited = await catchUpDerivatives(`futures-${product}`);
+      return { bars: await load(loadFuturesBars), isLimited, isStandIn: false, source: 'finmind' };
+    }
+    case 'tw': {
+      const broker = getHistoryBroker();
+      if (!broker) {
+        return { bars: await load(fetchBarsOfYahoo), isStandIn: false, source: 'yahoo' };
+      }
+      if (instrument.type === 'index' && !isIntraday(timeframe)) {
+        // Yahoo's go back further, and are the first choice.
+        try {
+          return { bars: await load(fetchBarsOfYahoo), isStandIn: false, source: 'yahoo' };
+        } catch (error) {
+          console.error(`Bars of ${id} from Yahoo failed:`, error);
+        }
+      }
+      try {
+        const bars = await load((asked) => loadBrokerBars(broker, asked), LATEST_BROKER_TTL);
+        return { bars, isStandIn: false, source: broker.id };
+      } catch (error) {
+        console.error(`Bars of ${id} from ${broker.id} failed:`, error);
+        const reason = error instanceof SourceRefusal ? error.reason : `${broker.name}暫時連不上`;
+        return {
+          bars: await fetchBarsOfYahoo({ ...query, isAdjusted }),
+          isStandIn: true,
+          reason,
+          source: 'yahoo',
+        };
+      }
+    }
+    default:
+      return { bars: await load(fetchBarsOfYahoo), isStandIn: false, source: 'yahoo' };
+  }
 };

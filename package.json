@@ -13,6 +13,7 @@
     "db:migrate": "void db migrate",
     "dev": "vp dev",
     "fate:generate": "vp exec fate generate",
+    "fubon:install": "node fubon/install.ts",
     "prepare:void": "void prepare",
     "test:all": "vp check && vp test"
   },

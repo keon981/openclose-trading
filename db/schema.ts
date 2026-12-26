@@ -3,6 +3,7 @@ import {
   boolean,
   date,
   doublePrecision,
+  foreignKey,
   integer,
   jsonb,
   pgSchema,
@@ -13,7 +14,7 @@ import {
 } from 'void/schema-pg';
 import type { FuturesSession, Investor, PositionKind } from '../src/market/derivatives.ts';
 import type { ScreenConditions, StockMetrics } from '../src/market/screening.ts';
-import type { InstrumentType, Market } from '../src/market/types.ts';
+import type { BarSource, InstrumentType, Market } from '../src/market/types.ts';
 
 export const instrument = pgTable('instrument', {
   currency: text('currency').notNull(),
@@ -108,6 +109,54 @@ export const dailyPrice = marketData.table(
   (table) => [primaryKey({ columns: [table.symbol, table.date] })],
 );
 
+/** Where the daily bars of a Taiwan stock on a watchlist are from. */
+export const savedSeries = marketData.table(
+  'saved_series',
+  {
+    /** When the source was last asked for new days. */
+    checkedAt: bigint('checked_at', { mode: 'number' }).notNull(),
+    isAdjusted: boolean('is_adjusted').notNull(),
+    source: text('source').$type<BarSource>().notNull(),
+    symbol: text('symbol').notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.symbol, table.isAdjusted] })],
+);
+
+/** The bars themselves, as the source gave them. They go with their series. */
+export const savedBar = marketData.table(
+  'saved_bar',
+  {
+    close: doublePrecision('close').notNull(),
+    date: date('date').notNull(),
+    high: doublePrecision('high').notNull(),
+    isAdjusted: boolean('is_adjusted').notNull(),
+    low: doublePrecision('low').notNull(),
+    open: doublePrecision('open').notNull(),
+    symbol: text('symbol').notNull(),
+    volume: doublePrecision('volume').notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.symbol, table.isAdjusted, table.date] }),
+    foreignKey({
+      columns: [table.symbol, table.isAdjusted],
+      foreignColumns: [savedSeries.symbol, savedSeries.isAdjusted],
+    }).onDelete('cascade'),
+  ],
+);
+
+/** What else is kept of a Taiwan stock on a watchlist, a whole report to a row. */
+export const savedReport = marketData.table(
+  'saved_report',
+  {
+    /** When the source was last asked. */
+    checkedAt: bigint('checked_at', { mode: 'number' }).notNull(),
+    kind: text('kind').notNull(),
+    rows: jsonb('rows').$type<unknown[]>().notNull(),
+    symbol: text('symbol').notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.symbol, table.kind] })],
+);
+
 /** Net shares each kind of institution bought. */
 export const institutionFlow = marketData.table(
   'institution_flow',
@@ -133,18 +182,6 @@ export const marginBalance = marketData.table(
     symbol: text('symbol').notNull(),
   },
   (table) => [primaryKey({ columns: [table.symbol, table.date] })],
-);
-
-/** What a price before `date` is multiplied by to compare with one from then on. */
-export const priceAdjustment = marketData.table(
-  'price_adjustment',
-  {
-    date: date('date').notNull(),
-    factor: doublePrecision('factor').notNull(),
-    reason: text('reason').notNull(),
-    symbol: text('symbol').notNull(),
-  },
-  (table) => [primaryKey({ columns: [table.symbol, table.date, table.reason] })],
 );
 
 /** Ratios at the close of the newest day. */

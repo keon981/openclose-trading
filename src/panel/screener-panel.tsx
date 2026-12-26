@@ -26,14 +26,17 @@ import {
   type ScreenRow,
 } from '../market/screening.ts';
 import { unwrap } from '../rpc/envelope.ts';
+import type { ScreeningStatus } from '../rpc/screening-status.ts';
 import type { ScreenTable } from '../server/screening.ts';
 import { formatNumber } from './figures.ts';
 import type { TabProps } from './market-panel.tsx';
 import { PanelMessage } from './panel-message.tsx';
 import { RangePill } from './range-pill.tsx';
+import { RefetchButton } from './refetch-button.tsx';
 import { ScreenPicker } from './screen-picker.tsx';
 import { StockTable } from './stock-table.tsx';
 import { useRequest } from './use-request.ts';
+import { useScreening } from './use-screening.ts';
 
 type View = 'overview' | Exclude<MetricGroup, 'price'>;
 
@@ -156,9 +159,31 @@ function MetricSelect({
   );
 }
 
+const describeProgress = ({ done, total }: ScreeningStatus): string =>
+  `已抓 ${formatNumber(done)} / ${formatNumber(total)} 份`;
+
+/** What the screener says before it was ever filled, which takes the user's word. */
+function FirstRun({ onStart, status }: { onStart: () => void; status?: ScreeningStatus }) {
+  if (status?.isRunning) {
+    return (
+      <PanelMessage title={`正在抓全市場資料，${describeProgress(status)}`}>
+        關掉這一頁也會繼續抓，本機伺服器要開著。抓完會自動顯示。
+      </PanelMessage>
+    );
+  }
+  return (
+    <PanelMessage action={<Button onClick={onStart}>開始抓取</Button>} title="選股要先抓全市場資料">
+      抓近 250 個交易日的日 K，約 500 次請求、25 分鐘。之後打開只補新的交易日。
+      {status?.failure ? ` 上次：${status.failure}。` : null}
+    </PanelMessage>
+  );
+}
+
 /** Picks Taiwan stocks by their prices, chips and fundamentals as of the last close. */
 export function ScreenerPanel({ listed, onSymbolOpen, onWatchlistAdd, symbol }: TabProps) {
-  const { data, error, isLoading } = useRequest('stock-metrics', fetchScreenTable);
+  const [version, setVersion] = useState(0);
+  const { data, error, isLoading } = useRequest(`stock-metrics|${version}`, fetchScreenTable);
+  const { start, status } = useScreening(() => setVersion((current) => current + 1));
   const [state, setState] = useState(readState);
   const [openMetric, setOpenMetric] = useState<MetricId | null>(null);
   const { conditions, order, view } = state;
@@ -185,11 +210,7 @@ export function ScreenerPanel({ listed, onSymbolOpen, onWatchlistAdd, symbol }: 
     return <PanelMessage title="選股資料讀取失敗">重新整理頁面再試一次。</PanelMessage>;
   }
   if (!data?.date) {
-    return (
-      <PanelMessage title="選股資料還在準備">
-        第一次使用要先收集盤後資料，幾分鐘後重新整理頁面。
-      </PanelMessage>
-    );
+    return <FirstRun onStart={() => void start('button')} status={status} />;
   }
 
   return (
@@ -244,10 +265,19 @@ export function ScreenerPanel({ listed, onSymbolOpen, onWatchlistAdd, symbol }: 
             </ToggleGroupItem>
           ))}
         </ToggleGroup>
-        <span className="text-xs text-muted-foreground">
-          {formatNumber(picked.length)} 檔符合，共 {formatNumber(data.rows.length)} 檔。
-          {data.date.replaceAll('-', '/')} 收盤，漲跌與技術指標用還原價計算
-        </span>
+        <div className="flex items-center gap-2 text-xs text-muted-foreground">
+          <span>
+            {formatNumber(picked.length)} 檔符合，共 {formatNumber(data.rows.length)} 檔。
+            {data.date.replaceAll('-', '/')}{' '}
+            收盤，用未還原價計算：近期除權息、分割或減資的股票，漲跌與技術指標會有偏差
+          </span>
+          {status?.isRunning ? (
+            <span>更新中，{describeProgress(status)}</span>
+          ) : (
+            <RefetchButton refetch={() => start('refetch')} />
+          )}
+          {status?.failure ? <span className="text-destructive">{status.failure}</span> : null}
+        </div>
       </div>
       <StockTable
         listed={listed}

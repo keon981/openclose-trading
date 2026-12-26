@@ -14,11 +14,7 @@ export const SNR_STRATEGY = showStatus({
   plan(bars, inputs, _config, shown) {
     const findSignals = (signal: string): boolean[] =>
       bars.map((_bar, index) => shown?.series?.[index]?.[signal] === 1);
-    return planTrades(
-      bars,
-      { long: findSignals('breakUp'), short: findSignals('breakDown') },
-      inputs,
-    );
+    return planTrades({ long: findSignals('breakUp'), short: findSignals('breakDown') }, inputs);
   },
   shortName: 'SNR 撐壓 Pro 策略',
 });

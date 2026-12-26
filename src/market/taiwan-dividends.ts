@@ -8,6 +8,7 @@ const PAR_VALUE = 10;
 const EARLIEST = '2000-01-01';
 
 const DIVIDEND_ROW = z.object({
+  AnnouncementDate: z.string(),
   CashDividendPaymentDate: z.string(),
   CashEarningsDistribution: z.number(),
   CashExDividendTradingDate: z.string(),
@@ -15,6 +16,8 @@ const DIVIDEND_ROW = z.object({
   StockEarningsDistribution: z.number(),
   StockExDividendTradingDate: z.string(),
   StockStatutorySurplus: z.number(),
+  /** What it is paid for, as `115年第2季`. */
+  year: z.string(),
 });
 
 export type TaiwanDividendRow = z.output<typeof DIVIDEND_ROW>;
@@ -51,15 +54,9 @@ export const readTaiwanDividends = (rows: TaiwanDividendRow[]): DividendEvent[] 
   return [...byDate.values()];
 };
 
-export const fetchTaiwanDividends = async (code: string): Promise<DividendEvent[]> =>
-  readTaiwanDividends(
-    await fetchFinMind({
-      dataId: code,
-      dataset: 'TaiwanStockDividend',
-      from: EARLIEST,
-      row: DIVIDEND_ROW,
-    }),
-  );
+/** Oldest first. */
+export const fetchDividendRows = (code: string): Promise<TaiwanDividendRow[]> =>
+  fetchFinMind({ dataId: code, dataset: 'TaiwanStockDividend', from: EARLIEST, row: DIVIDEND_ROW });
 
 /**
  * Puts the official dividends in the place of the ones another source gave. That source counts a

@@ -1,14 +1,17 @@
 import { PlusIcon } from 'lucide-react';
+import { useState } from 'react';
 import { fetch } from 'void/client';
 import { Button } from '#components/ui/button';
 import { TableBody, TableCell, TableHead, TableHeader, TableRow } from '#components/ui/table';
-import { fetchChipDays } from '../chart/chip-indicators.ts';
+import { fetchChipDays, refetchChips } from '../chart/chip-indicators.ts';
 import {
   CHIP_INVESTORS,
   countStreak,
   getNet,
   groupHolders,
+  hasFlows,
   type ChipDay,
+  type FlowDay,
 } from '../market/chips.ts';
 import type { HolderDistribution } from '../market/fundamentals.ts';
 import { unwrap } from '../rpc/envelope.ts';
@@ -16,6 +19,7 @@ import { formatNumber, formatSigned, getTone } from './figures.ts';
 import { FiguresTable } from './figures-table.tsx';
 import type { TabProps } from './market-panel.tsx';
 import { PanelMessage } from './panel-message.tsx';
+import { RefetchButton } from './refetch-button.tsx';
 import { SignedBars, SmallChart, ValueLine, type DatedValue } from './small-charts.tsx';
 import { useRequest } from './use-request.ts';
 
@@ -39,7 +43,7 @@ const describeStreak = (streak: number): string => {
 const getBalances = (days: ChipDay[], item: 'margin' | 'short'): DatedValue[] =>
   days.flatMap(({ date, [item]: value }) => (value === null ? [] : [{ date, value }]));
 
-function SummaryTable({ days }: { days: ChipDay[] }) {
+function SummaryTable({ days }: { days: FlowDay[] }) {
   return (
     <FiguresTable>
       <TableHeader>
@@ -132,7 +136,7 @@ function DaysTable({ days }: { days: ChipDay[] }) {
             <TableRow key={date}>
               <TableCell>{date.replaceAll('-', '/')}</TableCell>
               {CHIP_INVESTORS.map(({ id }) => {
-                const net = Math.round(getNet(day, id));
+                const net = hasFlows(day) ? Math.round(getNet(day, id)) : null;
                 return (
                   <TableCell className={getTone(net)} key={id}>
                     {formatSigned(net)}
@@ -156,19 +160,23 @@ function DaysTable({ days }: { days: ChipDay[] }) {
 
 /** What the institutions and the margin traders did with the Taiwan stock on the chart. */
 export function ChipsPanel({ onIndicatorAdd, symbol, theme }: TabProps) {
-  const {
-    data: days,
-    error,
-    isLoading,
-  } = useRequest(symbol, (signal) => fetchChipDays(symbol, signal));
+  const [version, setVersion] = useState(0);
+  const { data, error, isLoading } = useRequest(`${symbol}|${version}`, (signal) =>
+    fetchChipDays(symbol, signal),
+  );
   const { data: weeks } = useRequest(symbol, (signal) => fetchHolderWeeks(symbol, signal));
 
   if (isLoading) {
-    return null;
+    return <PanelMessage title={`正在讀取 ${symbol} 的籌碼`} />;
   }
   if (error) {
-    return <PanelMessage title="籌碼資料讀取失敗">重新整理頁面再試一次。</PanelMessage>;
+    return (
+      <PanelMessage title={error instanceof Error ? error.message : '籌碼資料讀取失敗'}>
+        關掉面板再打開，會重新抓一次。
+      </PanelMessage>
+    );
   }
+  const days = data?.rows;
   if (!days?.length) {
     return (
       <PanelMessage title={`${symbol} 沒有籌碼資料`}>
@@ -178,6 +186,7 @@ export function ChipsPanel({ onIndicatorAdd, symbol, theme }: TabProps) {
   }
 
   const shown = days.slice(-CHART_DAYS);
+  const flowDays = days.filter(hasFlows);
   return (
     <div className="grid h-full grid-cols-2 gap-4 px-3 pt-2">
       <div className="grid auto-rows-max gap-3 overflow-y-auto pb-2">
@@ -190,15 +199,24 @@ export function ChipsPanel({ onIndicatorAdd, symbol, theme }: TabProps) {
             <PlusIcon data-icon="inline-start" />
             融資融券副圖
           </Button>
+          <RefetchButton
+            onDone={() => setVersion((current) => current + 1)}
+            refetch={() => refetchChips(symbol)}
+          />
+          {data?.isLimited ? (
+            <span className="text-xs text-muted-foreground">
+              FinMind 已達額度上限，先顯示已存的資料
+            </span>
+          ) : null}
         </div>
-        <SummaryTable days={days} />
+        <SummaryTable days={flowDays} />
         {weeks?.length ? <HoldersTable weeks={weeks} /> : null}
         <div className="grid grid-cols-2 gap-3">
           {CHIP_INVESTORS.map(({ id, name }) => (
             <SmallChart key={id} title={`${name}買賣超（張）`}>
               <SignedBars
                 name="買賣超"
-                points={shown.map((day) => ({
+                points={flowDays.slice(-CHART_DAYS).map((day) => ({
                   date: day.date,
                   value: Math.round(getNet(day, id)),
                 }))}

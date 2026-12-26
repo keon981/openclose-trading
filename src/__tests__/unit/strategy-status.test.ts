@@ -16,7 +16,7 @@ const DECISIONS: Record<number, Decision> = {
   5: { exit: { note: 'out', side: 'short' } },
 };
 
-/** For 150 each: 15 units from 10 to 14, then 12.5 short from 14 to 16. */
+/** For 15% of the account each: 15 units from 10 to 14, then 13.25 short from 14 to 16. */
 const STRATEGY = showStatus({
   id: 'test',
   inputs: describeProperties({ capital: '1,000', costs: '不計', feePercent: '0' }),
@@ -29,7 +29,7 @@ const BARS = [10, 10, 10, 12, 14, 12, 16].map((price, index): Bar => ({
   high: price + 1,
   low: price - 1,
   open: price,
-  time: index * 60_000,
+  time: Date.UTC(2026, 0, 1) + index * 60_000,
   volume: 1,
 }));
 
@@ -100,11 +100,11 @@ describe('the display every strategy shares', () => {
 
   it('should write out what the trades came to', () => {
     expect(readRow(show(STRATEGY, BARS).table, 1)).toEqual([
-      '35\n3.5 %',
+      '34.25\n3.43 %',
       '2\nW: 1 | L: 1',
       '50 %',
-      '2.4',
-      '25',
+      '2.33',
+      '25.75',
     ]);
     expect(readRow(show(STRATEGY, BARS.slice(0, 1)).table, 1)).toEqual([
       '0\n0 %',
@@ -118,7 +118,7 @@ describe('the display every strategy shares', () => {
   it('should have only the columns asked for, side by side', () => {
     const { table } = show(STRATEGY, BARS, { isCountShown: false, isFactorShown: false });
     expect(readRow(table, 0)).toEqual(['Netprofit', 'Win', 'Drawdown']);
-    expect(readRow(table, 1)).toEqual(['35\n3.5 %', '50 %', '25']);
+    expect(readRow(table, 1)).toEqual(['34.25\n3.43 %', '50 %', '25.75']);
     expect(table).toMatchObject({ columns: 3 });
     expect(table?.cells.map(({ column }) => column)).toEqual([0, 0, 1, 1, 2, 2]);
   });

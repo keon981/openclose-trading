@@ -7,7 +7,9 @@ import { isNewestBarComplete } from '../market/sessions.ts';
 import { TIMEFRAMES, type Timeframe } from '../market/types.ts';
 import type { StoredLayoutSummary } from '../rpc/personal-data.ts';
 import { addAdjustmentSwitch } from './adjustment-switch.ts';
+import { loadBacktestBars } from './backtest-history.ts';
 import type { BacktestStore } from './backtest-store.ts';
+import { addBacktestTab } from './backtest-tab.ts';
 import type { ChartContext } from './chart-context.ts';
 import { readNotes, writeNotes } from './chart-notes.ts';
 import { createChipIndicators } from './chip-indicators.ts';
@@ -16,10 +18,13 @@ import { syncEvents } from './event-marks.ts';
 import { followInstrument } from './follow-instrument.ts';
 import { kdIndicator } from './kd-indicator.ts';
 import { fetchNotes, layoutStorage, saveNotes } from './layout-storage.ts';
+import { addLiveSwitch } from './live-switch.ts';
 import { maIndicator } from './ma-indicator.ts';
 import { getMarketConfig } from './market-rules.ts';
 import { createPositionIndicator } from './position-indicator.ts';
+import { fixReplayBar } from './replay-bar.ts';
 import { createSnrIndicator } from './snr-indicator.ts';
+import { addSourceStatus } from './source-status.ts';
 import { STRATEGIES } from './strategies.ts';
 import { createStrategy } from './strategy-indicator.ts';
 import { DARK_CHART_THEME, isDarkTheme, LIGHT_CHART_THEME } from './theme.ts';
@@ -30,6 +35,7 @@ interface MarketWidgetOptions {
   lastLayout?: StoredLayoutSummary;
   lists: WatchlistList[];
   onListsChange: (lists: WatchlistList[], activeList: string) => void;
+  onLiveToggle: () => void;
   onSymbolChange: (symbol: string) => void;
   onThemeChange: (theme: Theme) => void;
   symbol: string;
@@ -41,12 +47,13 @@ export interface MarketWidget {
   /** Adds to the open list. */
   addToWatchlist: (symbol: string) => void;
   destroy: () => void;
-  /** Loads the bars from before those on the chart, up to a limit. */
-  loadHistory: () => Promise<void>;
-  openIndicatorSettings: (instanceId: string) => void;
+  /** Opens the settings of a strategy's backtest. */
+  openBacktestSettings: (instanceId: string) => void;
   openSymbol: (symbol: string) => void;
   /** Tells the chart that the server is out of reach. */
   reportOutage: () => void;
+  /** Shows whether the stocks of Taiwan are live. */
+  setLive: (isLive: boolean) => void;
   /** Scrolls the chart to a time. */
   showTime: (time: number) => void;
   showQuote: (quote: Quote) => void;
@@ -56,7 +63,8 @@ const DEFAULT_LAYOUT_NAME = '預設';
 const DEFAULT_TIMEFRAME: Timeframe = '1d';
 /** A long EMA is off by up to 1% with half as many bars before it. */
 const BARS_AT_ONCE = 1000;
-const MOST_BARS = 20_000;
+/** As many as the server gives: a page takes it about as long whatever its size. */
+const OLDER_BARS_AT_ONCE = 5000;
 const NOTES_DELAY = 500;
 /** Where the chart keeps its side panel's width; its own default has no room for names. */
 const PANEL_WIDTH_KEY = 'tcw:dockWidth';
@@ -174,6 +182,7 @@ export const createMarketWidget = (
     lastLayout,
     lists,
     onListsChange,
+    onLiveToggle,
     onSymbolChange,
     onThemeChange,
     symbol,
@@ -217,7 +226,7 @@ export const createMarketWidget = (
     // Quotes are only pushed when they move, so a quiet market is not a broken feed.
     feedQuietAfter: 0,
     historyLimit: BARS_AT_ONCE,
-    historyPageSize: BARS_AT_ONCE,
+    historyPageSize: OLDER_BARS_AT_ONCE,
     layouts: { openLast: true, storage: layoutStorage },
     locale: 'zh-Hant',
     onReady: (_chart, ready) => {
@@ -246,11 +255,16 @@ export const createMarketWidget = (
     watchlist: { activeList, lists, onChange: onListsChange, quotes: false },
   });
   const chart = widget.getChart();
+  fixReplayBar(widget);
   syncTheme(widget, theme, onThemeChange);
   syncNotes(chart, symbol);
   const showDay = syncMarketRules(chart, feed, quotes, symbol);
   syncEvents(widget, feed, symbol);
   addAdjustmentSwitch(widget, feed, symbol);
+  const setLive = addLiveSwitch(widget, feed, symbol, onLiveToggle);
+  addSourceStatus(widget, feed, symbol);
+  const openOnBacktest = addBacktestTab(container);
+  const stopLoading = loadBacktestBars(widget, backtests);
   followInstrument(chart, feed, symbol, ({ market }) => {
     hasDaysOnly = market === 'taifex';
     keepToDays();
@@ -264,17 +278,19 @@ export const createMarketWidget = (
   return {
     addIndicator: (id, params) => chart.addIndicator(id, params),
     addToWatchlist: (added) => widget.addToWatchlist(added),
-    destroy: () => widget.destroy(),
-    async loadHistory() {
-      while (chart.getData().length < MOST_BARS && (await chart.loadMoreHistory()) > 0);
+    destroy() {
+      stopLoading();
+      widget.destroy();
     },
-    openIndicatorSettings(instanceId) {
+    openBacktestSettings(instanceId) {
+      openOnBacktest();
       // The widget opens them from its legend alone.
       const row = container.querySelector(`[data-instance="${CSS.escape(instanceId)}"]`);
       row?.querySelector<HTMLButtonElement>('[data-act="settings"]')?.click();
     },
     openSymbol: (opened) => void widget.setSymbol(opened),
     reportOutage: () => feed.reportOutage(),
+    setLive,
     showTime: (time) => void chart.goToTime(time),
     showQuote(quote) {
       const { change, changePercent, high, id, last, low, open, prevClose, time, volume } = quote;

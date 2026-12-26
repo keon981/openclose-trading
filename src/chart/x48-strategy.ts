@@ -17,8 +17,6 @@ import {
 import type { Decision, Position } from '../market/backtest.ts';
 import { AVERAGE_SOURCES, calculateAverage, getColumns } from './moving-average.ts';
 import {
-  createPeriodCheck,
-  describePeriod,
   describeProperties,
   getCalendarZone,
   protect,
@@ -50,7 +48,6 @@ const AVERAGE_TYPES = ['SMA', 'EMA', 'WMA', 'HMA', 'RMA', 'VWMA'];
 const TRAILING_MONTHS = 5;
 
 const INPUTS = {
-  isSpotOnly: { default: false, label: '現貨模式（只做多）' },
   source: { default: '收盤價', label: '均線來源', options: AVERAGE_SOURCES },
   isFastShown: { default: true, label: '顯示快線' },
   isSlowShown: { default: true, label: '顯示慢線' },
@@ -71,14 +68,6 @@ const INPUTS = {
   macdSignal: { default: 18, kind: 'int', label: 'MACD 訊號線', min: 1 },
   isSurfShown: { default: false, label: '衝浪與潛水線（Surfing & Diving）' },
   isSurfMarked: { default: false, label: '標出衝浪訊號（🏄）' },
-  isProtected: { default: true, label: '自動停利停損（0＝不設）' },
-  takeProfitLong: { default: 0, kind: 'number', label: '多單停利 %', min: 0 },
-  takeProfitShort: { default: 0, kind: 'number', label: '空單停利 %', min: 0 },
-  stopLoss: { default: 0, kind: 'number', label: '停損 %', min: 0 },
-  isCallbackUsed: { default: false, label: '回檔出場（Callback）' },
-  callbackLength: { default: 5, kind: 'int', label: '回檔：看幾根 K 線', max: 1000, min: 1 },
-  callbackPercent: { default: 25, kind: 'number', label: '回檔幅度 %', max: 999.99, min: 0.01 },
-  ...describePeriod({ from: '1945-01-01', to: '2074-01-01' }),
   barSource: { default: 'OHLC4', label: 'K 棒上色來源', options: AVERAGE_SOURCES },
   isSwingShown: { default: true, label: '波段高低點' },
   swingLeft: { default: 6, kind: 'int', label: '波段左側 K 線數', min: 1 },
@@ -87,6 +76,14 @@ const INPUTS = {
   isTrailingShown: { default: false, label: '移動停利停損線' },
   isPainted: { default: true, label: '均線間填色' },
   ...describeProperties({ capital: '200', costs: '自訂', feePercent: '0.1' }),
+  isSpotOnly: { default: false, label: '現貨模式（只做多）' },
+  isProtected: { default: true, label: '自動停利停損（0＝不設）' },
+  takeProfitLong: { default: 0, kind: 'number', label: '多單停利 %', min: 0 },
+  takeProfitShort: { default: 0, kind: 'number', label: '空單停利 %', min: 0 },
+  stopLoss: { default: 0, kind: 'number', label: '停損 %', min: 0 },
+  isCallbackUsed: { default: false, label: '回檔出場（Callback）' },
+  callbackLength: { default: 5, kind: 'int', label: '回檔：看幾根 K 線', max: 1000, min: 1 },
+  callbackPercent: { default: 25, kind: 'number', label: '回檔幅度 %', max: 999.99, min: 0.01 },
 } satisfies Record<string, DefinedIndicatorInput>;
 
 type Inputs = InputsOf<typeof INPUTS>;
@@ -196,11 +193,9 @@ const plan = (bars: DataSeries, inputs: Inputs, config: IndicatorConfig): Strate
   const fast = average(inputs.fastType, inputs.fastLength);
   const middle = average(inputs.middleType, inputs.middleLength);
   const slow = average(inputs.slowType, inputs.slowLength);
-  const isInPeriod = createPeriodCheck(inputs);
-  const periods = bars.map(({ time }) => isInPeriod(time));
-  const crossedUp = ta.crossover(fast, slow).map((is, index) => is && periods[index]);
-  const crossedDown = ta.crossunder(fast, slow).map((is, index) => is && periods[index]);
-  const crossedMiddle = ta.crossunder(fast, middle).map((is, index) => is && periods[index]);
+  const crossedUp = ta.crossover(fast, slow);
+  const crossedDown = ta.crossunder(fast, slow);
+  const crossedMiddle = ta.crossunder(fast, middle);
   const callbackShare = inputs.callbackPercent / 100;
   const highest = ta.highest(high, inputs.callbackLength);
   const lowest = ta.lowest(low, inputs.callbackLength);

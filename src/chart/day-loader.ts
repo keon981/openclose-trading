@@ -13,6 +13,8 @@ export class DayLoader<Day> {
   private readonly hosts = new Set<IndicatorPluginHost>();
   private readonly loaded = new Map<string, LoadedDays<Day>>();
   private readonly loading = new Map<string, Set<IndicatorConfig>>();
+  /** Who read each key last, by instance. */
+  private readonly readers = new Map<string, Map<string, IndicatorConfig>>();
 
   constructor(private readonly fetchDays: (key: string) => Promise<Day[]>) {}
 
@@ -23,6 +25,8 @@ export class DayLoader<Day> {
 
   /** The days known by a key; undefined until the first ones are in. */
   read(key: string, config: IndicatorConfig): Day[] | undefined {
+    const readers = this.readers.get(key) ?? new Map<string, IndicatorConfig>();
+    this.readers.set(key, readers.set(config.instanceId, config));
     const known = this.loaded.get(key);
     if (known && Date.now() - known.loadedAt < STALE_AFTER) {
       return known.days;
@@ -35,6 +39,15 @@ export class DayLoader<Day> {
       void this.load(key);
     }
     return known?.days;
+  }
+
+  /** Loads a key again that was read before, for whatever shows it. */
+  reload(key: string): void {
+    const readers = this.readers.get(key);
+    if (readers && !this.loading.has(key)) {
+      this.loading.set(key, new Set(readers.values()));
+      void this.load(key);
+    }
   }
 
   private async load(key: string): Promise<void> {

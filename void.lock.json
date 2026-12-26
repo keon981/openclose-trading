@@ -30,6 +30,10 @@
         {
           "name": "MARKET_COLLECTOR",
           "class_name": "MarketCollectorDurableObject"
+        },
+        {
+          "name": "BAR_RETRY",
+          "class_name": "BarRetryDurableObject"
         }
       ]
     },
@@ -45,8 +49,12 @@
       {
         "tag": "void-durable-market-collector-v1",
         "new_sqlite_classes": ["MarketCollectorDurableObject"]
+      },
+      {
+        "tag": "void-durable-bar-retry-v1",
+        "new_sqlite_classes": ["BarRetryDurableObject"]
       }
     ]
   },
-  "text": "{\n  \"durable_objects\": {\n    \"bindings\": [\n      {\n        \"class_name\": \"VoidLiveStreamDurableObject\",\n        \"name\": \"VOID_LIVE\"\n      },\n      {\n        \"name\": \"QUOTE_GATEWAY\",\n        \"class_name\": \"QuoteGatewayDurableObject\"\n      },\n      {\n        \"name\": \"MARKET_COLLECTOR\",\n        \"class_name\": \"MarketCollectorDurableObject\"\n      }\n    ]\n  },\n  \"migrations\": [\n    {\n      \"new_sqlite_classes\": [\n        \"VoidLiveStreamDurableObject\"\n      ],\n      \"tag\": \"live-v1\"\n    },\n    {\n      \"tag\": \"void-durable-quote-gateway-v1\",\n      \"new_sqlite_classes\": [\n        \"QuoteGatewayDurableObject\"\n      ]\n    },\n    {\n      \"tag\": \"void-durable-market-collector-v1\",\n      \"new_sqlite_classes\": [\n        \"MarketCollectorDurableObject\"\n      ]\n    }\n  ]\n}\n"
+  "text": "{\n  \"durable_objects\": {\n    \"bindings\": [\n      {\n        \"class_name\": \"VoidLiveStreamDurableObject\",\n        \"name\": \"VOID_LIVE\"\n      },\n      {\n        \"name\": \"QUOTE_GATEWAY\",\n        \"class_name\": \"QuoteGatewayDurableObject\"\n      },\n      {\n        \"name\": \"MARKET_COLLECTOR\",\n        \"class_name\": \"MarketCollectorDurableObject\"\n      },\n      {\n        \"name\": \"BAR_RETRY\",\n        \"class_name\": \"BarRetryDurableObject\"\n      }\n    ]\n  },\n  \"migrations\": [\n    {\n      \"new_sqlite_classes\": [\n        \"VoidLiveStreamDurableObject\"\n      ],\n      \"tag\": \"live-v1\"\n    },\n    {\n      \"tag\": \"void-durable-quote-gateway-v1\",\n      \"new_sqlite_classes\": [\n        \"QuoteGatewayDurableObject\"\n      ]\n    },\n    {\n      \"tag\": \"void-durable-market-collector-v1\",\n      \"new_sqlite_classes\": [\n        \"MarketCollectorDurableObject\"\n      ]\n    },\n    {\n      \"tag\": \"void-durable-bar-retry-v1\",\n      \"new_sqlite_classes\": [\n        \"BarRetryDurableObject\"\n      ]\n    }\n  ]\n}\n"
 }

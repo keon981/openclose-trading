@@ -7,7 +7,6 @@ import {
   instrument,
   marginBalance,
   monthlyRevenue,
-  priceAdjustment,
   screenMetric,
   valuation,
 } from '../../db/schema.ts';
@@ -35,11 +34,12 @@ export interface ScreenTable {
 
 export const SCREENING_REPORT = 'screening';
 
+/** How many trading days of each report the metrics are made of. */
+export const SCREENING_DAYS = { institution: 60, margin: 6, price: 250 };
+
 const STOCKS_AT_ONCE = 300;
-/** Holds the 240 trading days the longest average takes. */
+/** Holds the trading days above, in days of the calendar. */
 const HISTORY_DAYS = 400;
-const FLOW_DAYS = 60;
-const MARGIN_DAYS = 6;
 /** The size of holding over 1,000 lots. */
 const LARGEST_LEVEL = 15;
 
@@ -68,17 +68,12 @@ const readHistories = (
       ratio.pe_ratio as "peRatio"
     from (
       select bar.symbol,
-        json_agg(bar.close * adjustment.factor order by bar.date) as close,
-        json_agg(bar.high * adjustment.factor order by bar.date) as high,
-        json_agg(bar.low * adjustment.factor order by bar.date) as low,
+        json_agg(bar.close order by bar.date) as close,
+        json_agg(bar.high order by bar.date) as high,
+        json_agg(bar.low order by bar.date) as low,
         json_agg(bar.volume order by bar.date) as volume,
         (array_agg(bar.turnover order by bar.date desc))[1] as turnover
       from ${dailyPrice} as bar
-      cross join lateral (
-        select coalesce(exp(sum(ln(factor))), 1) as factor
-        from ${priceAdjustment}
-        where symbol = bar.symbol and date > bar.date and date <= ${newest}
-      ) as adjustment
       where ${inArray(sql`bar.symbol`, symbols)}
         and bar.date between ${newest}::date - ${HISTORY_DAYS}::int and ${newest}
       group by bar.symbol
@@ -120,11 +115,14 @@ const readHistories = (
 
 /** Works out the metrics of every Taiwan stock that traded on the newest day. */
 export const calculateAllMetrics = async (): Promise<{ date: string; rows: StockMetricsRow[] }> => {
-  const [[newest], flowDays, marginDays] = await Promise.all([
+  const [[newest], flowDays, marginDays] = await Promise.all<string[]>([
     readReportedDays('price', 1),
-    readReportedDays('institution', FLOW_DAYS),
-    readReportedDays('margin', MARGIN_DAYS),
+    readReportedDays('institution', SCREENING_DAYS.institution),
+    readReportedDays('margin', SCREENING_DAYS.margin),
   ]);
+  if (!newest) {
+    throw new Error('No day has the prices of both exchanges yet');
+  }
   const traded = await queryRows<{ symbol: string }>(
     sql`select symbol from ${dailyPrice} where date = ${newest} order by symbol`,
   );
