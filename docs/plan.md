@@ -1,9 +1,9 @@
 # 看盤系統實作計畫
 
-- 更新日期：2026-12-26
-- 目前階段：Stage 5
-- 工作目錄：`/Users/keon/Documents/llm/new-app`
-- 整合分支：`develop`（`0fdd2bd`）
+- 更新日期：2026-12-27
+- 目前階段：Stage 6
+- 工作目錄：`/Users/keon/Documents/llm/new-app`（開發工作樹：`/Users/keon/Documents/llm/new-app-stage-6`，分支 `feat/stage-6`）
+- 整合分支：`develop`（`b95ffcb`）
 - 版本控制：git，只在本機，沒有遠端
 - 後續開發或修復：以目前 `develop` 為底，另開新分支與 worktree
 
@@ -75,36 +75,38 @@
 - [x] 5.6 回測引擎修錯與 X48 還原
 - [x] 5.7 前端競態、顯示錯誤與測試收尾
 
-## Stage XX（暫時未分類的迭代任務）
+## Stage 6
 
-後續階段尚未指定。這些項目不在 Stage 5 實作。象限待使用者分類，不代填。
+重要不緊急迭代（比照 TradingView 第一版）。納入準優先於遠原則、D9 商品細分類與 `^TWOII`、D2 進階公司行動自動重抓、D4 冷門股無成交日日曆、D10 期貨連續月 `B-ADJ` 價差調整，以及 D7 進階整股整口與保證金追繳引擎。細節見 [stage-6.md](plans/stage-6.md)。
+
+### Tasks
+
+- [ ] 6.1 準優先於遠原則與 D9 商品細分類、補收 ^TWOII
+- [ ] 6.2 D2 進階：減資、面額變更、ETF 分割自動重抓還原日 K
+- [ ] 6.3 D4 冷門股無一般交易成交日日曆語意
+- [ ] 6.4 D10 期貨近月連續換月價差調整（TradingView B-ADJ）
+- [ ] 6.5 D7 進階：整股／整口約束與期貨保證金／維持率追繳引擎
+
+## Stage XX（已分類暫緩項目）
+
+後續尚未排入階段的項目。這些項目不在 Stage 6 實作。
 
 ### 緊急重要
 
-（待使用者分類）
+（無）
 
 ### 重要不緊急
 
-（待使用者分類）
+（已全數排入 Stage 6）
 
 ### 緊急不重要
 
-（待使用者分類）
+（無）
 
 ### 不緊急不重要
 
-（待使用者分類）
-
-### 尚未分象限
-
-- [ ] D2 進階：減資、面額變更、ETF 分割表自動重抓還原日 K
-- [ ] D4：冷門股無一般交易成交日（`open/close = 0`）的日曆語意
 - [ ] D5：關閉即時後 90 秒租約與分頁 `clientId`／`fate` 多分頁狀態
-- [ ] D7 進階：整股／整口約束，以及完整台指期保證金／維持率追繳引擎
-- [ ] D9：商品清單細分類（債券 ETF `00xxxB`、REIT、ETN、特別股、TDR）與補收 `^TWOII`
-- [ ] D10：期貨近月連續價差調整／後復權連續月
-- [ ] 準和遠衝突時是否先看準（待確認）
-- [ ] FinMind Sponsor 分 K 是否接入（待確認）
+- [ ] FinMind Sponsor 分 K 是否接入
 
 ## 其他文件
 
@@ -116,6 +118,7 @@
 - [Stage 3](plans/stage-3.md)
 - [Stage 4](plans/stage-4.md)
 - [Stage 5](plans/stage-5.md)
+- [Stage 6](plans/stage-6.md)
 - [資料源](research/data-sources.md)
 - [圖表介面](research/charts.md)
 - [框架](research/frameworks.md)
