@@ -42,8 +42,10 @@ const fetchOptionChain = async (
 ): Promise<OptionChain | null> =>
   unwrap(await fetch('/api/get-option-chain', { query: contract ? { contract } : {}, signal }));
 
+const formatDay = (date: string): string => date.slice(5).replace('-', '/');
+
 const describeExpiry = (expiresOn: string | null): string =>
-  expiresOn ? `（${expiresOn.slice(5).replace('-', '/')} 到期）` : '';
+  expiresOn ? `（${formatDay(expiresOn)} 到期）` : '';
 
 /** Calls read from the outside in, puts from the inside out. */
 const arrange = <Item,>(items: Item[], side: Side): Item[] =>
@@ -193,6 +195,12 @@ export function OptionChainView() {
             </SelectGroup>
           </SelectContent>
         </Select>
+        <span>
+          資料到 {formatDay(chain.date)}，
+          {chain.comparedTo
+            ? `未平倉增減是和 ${formatDay(chain.comparedTo)} 比`
+            : '還沒有更早的資料可以比未平倉增減'}
+        </span>
         <span>隱含指數 {formatNumber(price)}</span>
         <span>
           買權最大未平倉 {formatNumber(call?.strike)}（{formatNumber(call?.openInterest)} 口）

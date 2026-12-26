@@ -1,5 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
-import { fetchFuturesPrices, fetchLargeTraders } from '../../market/derivatives.ts';
+import {
+  fetchFuturesPrices,
+  fetchInstitutionPositions,
+  fetchLargeTraders,
+} from '../../market/derivatives.ts';
 
 const store = vi.hoisted(() => ({
   collected: new Map<string, { collectedAt: number; date: string }>(),
@@ -9,6 +13,7 @@ vi.mock('void/db', () => ({ db: {}, lt: vi.fn(), sql: vi.fn() }));
 vi.mock('void/env', () => ({ env: {} }));
 vi.mock('../../market/derivatives.ts', () => ({
   fetchFuturesPrices: vi.fn(),
+  fetchInstitutionPositions: vi.fn(),
   fetchLargeTraders: vi.fn(),
   OPTION_PRODUCT: 'TXO',
 }));
@@ -22,6 +27,7 @@ vi.mock('../../server/collection/jobs.ts', async (importOriginal) => ({
 }));
 
 const askFutures = vi.mocked(fetchFuturesPrices);
+const askPositions = vi.mocked(fetchInstitutionPositions);
 const askTraders = vi.mocked(fetchLargeTraders);
 const toPrice = (date: string) => ({
   close: 1,
@@ -49,6 +55,7 @@ describe('catchUpDerivatives', () => {
     store.collected.set('futures-TX', { collectedAt: Date.now(), date: '2026-12-22' });
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     askFutures.mockReset();
+    askPositions.mockReset();
     askTraders.mockReset();
   });
 
@@ -68,6 +75,25 @@ describe('catchUpDerivatives', () => {
     store.collected.set('futures-TX', { collectedAt: Date.now(), date: '2026-12-24' });
     await catchUp('futures-TX');
     expect(askFutures).not.toHaveBeenCalled();
+  });
+
+  it('should read again for the night what has one, and nothing else', async () => {
+    const catchUp = await loadCatchUp();
+    const collectedAt = Date.now() - 7 * 3_600_000;
+    store.collected.set('futures-TX', { collectedAt, date: '2026-12-24' });
+    store.collected.set('positions-TX', { collectedAt, date: '2026-12-24' });
+    askFutures.mockResolvedValue([]);
+    await catchUp('futures-TX', 'positions-TX');
+    expect(askFutures).toHaveBeenCalledTimes(1);
+    expect(askPositions).not.toHaveBeenCalled();
+  });
+
+  it('should still ask for the days missing of the positions', async () => {
+    const catchUp = await loadCatchUp();
+    store.collected.set('positions-TX', { collectedAt: Date.now(), date: '2026-12-23' });
+    askPositions.mockResolvedValue([]);
+    await catchUp('positions-TX');
+    expect(askPositions).toHaveBeenCalledExactlyOnceWith('TX', '2026-12-24', '2027-12-24');
   });
 
   it('should leave a report that is not out yet alone for a while', async () => {

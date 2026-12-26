@@ -97,6 +97,16 @@ describe('getFuturesQuote', () => {
     });
   });
 
+  it('should measure the first day of a contract against its own settlement', () => {
+    // Beside it on 12/16 was the contract of December, which closed at 36826.
+    const first = { ...DAY, close: 38529, date: '2026-12-17', settlement: 38537 };
+    const before = { ...DAY, close: 36915, date: '2026-12-16', settlement: 36914 };
+    expect(getFuturesQuote('TXF1!', [first, before], false)).toMatchObject({
+      change: 1615,
+      prevClose: 36914,
+    });
+  });
+
   it('should leave the night out when it is not given one', () => {
     expect(getFuturesQuote('TXFD1!', [DAY, DAY_BEFORE], false)).toMatchObject({
       low: 37777,

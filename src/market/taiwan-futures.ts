@@ -68,7 +68,8 @@ export const TAIWAN_FUTURES: Instrument[] = FUTURES_PRODUCT_CODES.flatMap((produ
 });
 
 /**
- * Whether the market has yet to open. A night counts towards the trading day after it, so the
+ * Whether the market has yet to open for the newest day with prices, which says nothing of the hours
+ * it trades: `isTaiwanFuturesClosed` has those as well. A night counts towards the trading day after it, so the
  * newest date with prices is the next day the market opens, however many holidays away.
  */
 export const isBeforeOpening = (newestDate: string, now = Date.now()): boolean =>

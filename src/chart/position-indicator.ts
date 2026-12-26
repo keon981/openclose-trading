@@ -7,6 +7,7 @@ import {
   type FuturesProduct,
 } from '../market/taiwan-futures.ts';
 import { unwrap } from '../rpc/envelope.ts';
+import type { ReportAnswer } from '../rpc/report.ts';
 import { DailyIndicator, type DaysSource } from './daily-indicator.ts';
 import { DayLoader } from './day-loader.ts';
 import { FALL_COLOR, RISE_COLOR } from './theme.ts';
@@ -38,7 +39,7 @@ const findHolding = ({ params: { product } }: IndicatorConfig): Holding =>
 export const fetchPositionDays = async (
   product: PositionProduct,
   signal?: AbortSignal,
-): Promise<PositionDay[]> =>
+): Promise<ReportAnswer<PositionDay>> =>
   unwrap(await fetch('/api/list-position-days', { query: { product }, signal }));
 
 /** How many contracts the institutions are net long, under any chart. */
@@ -63,9 +64,9 @@ class PositionIndicator extends DailyIndicator<PositionDay> {
     shortName: '法人淨未平倉',
   };
 
-  protected override readonly loader = new DayLoader((product) =>
+  protected override readonly loader = new DayLoader(
     // Its keys are the products `findSource` gave.
-    fetchPositionDays(product as PositionProduct),
+    async (product) => (await fetchPositionDays(product as PositionProduct)).rows,
   );
 
   protected override describe({ params }: IndicatorConfig): string {

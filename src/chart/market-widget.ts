@@ -210,6 +210,7 @@ export const createMarketWidget = (
         calendar: { timeZone: exchangeTimeZone, type: shown?.type },
         // A night of Taiwan's futures closes before the day it counts towards has begun.
         isMarketClosed: quote?.isMarketClosed === true && (quote.time ?? 0) >= bar.time,
+        quotedAt: quote?.time,
         timeframe: interval,
       });
     },

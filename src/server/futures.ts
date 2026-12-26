@@ -1,9 +1,9 @@
 import { sql } from 'void/db';
 import { futuresPrice } from '../../db/schema.ts';
 import { mergeBars, startOfPeriod } from '../market/bars.ts';
+import { isTaiwanFuturesClosed } from '../market/sessions.ts';
 import {
   getFuturesQuote,
-  isBeforeOpening,
   readFuturesSource,
   type ContractSession,
 } from '../market/taiwan-futures.ts';
@@ -20,6 +20,16 @@ const UNITS: Partial<Record<Timeframe, 'day' | 'month' | 'week'>> = {
   '1w': 'week',
 };
 
+/** Which sessions an instrument counts, and the contract that settles next on each day of them. */
+const describeSource = (instrument: Instrument) => {
+  const { isDaySession, product } = readFuturesSource(instrument);
+  const isWanted = sql`product = ${product} and (session = 'day' or ${!isDaySession})`;
+  const nearest = sql`
+    select date, min(contract) as contract from ${futuresPrice} where ${isWanted} group by date
+  `;
+  return { isWanted, nearest, product };
+};
+
 /**
  * Bars of whichever contract settles next on each day, the night session first. The exchange
  * reports by session, so there are none shorter than a day.
@@ -34,14 +44,11 @@ export const loadFuturesBars = async ({
   if (!unit) {
     return [];
   }
-  const { isDaySession, product } = readFuturesSource(instrument);
-  const isWanted = sql`product = ${product} and (session = 'day' or ${!isDaySession})`;
+  const { isWanted, nearest } = describeSource(instrument);
   const sessions = await queryRows<SessionPrices>(sql`
     select date::text as date, open, high, low, close, volume
     from ${futuresPrice}
-    join (
-      select date, min(contract) as contract from ${futuresPrice} where ${isWanted} group by date
-    ) as nearest using (date, contract)
+    join (${nearest}) as nearest using (date, contract)
     where ${isWanted}
     order by date, session desc
   `);
@@ -54,15 +61,19 @@ export const loadFuturesBars = async ({
     .slice(-countBack);
 };
 
+/**
+ * The contract of the newest bar, against its own settlement of the day before. Right after a
+ * contract settled that is not the one of the bar before, whose price would add the difference
+ * between the two contracts to the change.
+ */
 const loadQuote = async (instrument: Instrument): Promise<QuoteSnapshot | undefined> => {
-  const { isDaySession, product } = readFuturesSource(instrument);
-  const isWanted = sql`product = ${product} and (session = 'day' or ${!isDaySession})`;
+  const { isWanted, nearest, product } = describeSource(instrument);
   const [sessions, [newest]] = await Promise.all([
     queryRows<ContractSession>(sql`
       select date::text as date, open, high, low, close, volume, session, settlement
       from ${futuresPrice}
       where ${isWanted} and contract = (
-        select contract from ${futuresPrice} where ${isWanted} order by date desc, contract limit 1
+        select contract from (${nearest}) as nearest order by date desc limit 1
       )
       order by date desc, session
       limit 4
@@ -71,7 +82,7 @@ const loadQuote = async (instrument: Instrument): Promise<QuoteSnapshot | undefi
       select max(date)::text as date from ${futuresPrice} where product = ${product}
     `),
   ]);
-  return getFuturesQuote(instrument.id, sessions, isBeforeOpening(newest.date));
+  return getFuturesQuote(instrument.id, sessions, isTaiwanFuturesClosed(instrument, newest.date));
 };
 
 /** Where futures stand after the last session collected. */

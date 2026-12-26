@@ -19,6 +19,7 @@ import {
   type OptionQuote,
 } from '../market/option-chain.ts';
 import type { FuturesProduct } from '../market/taiwan-futures.ts';
+import type { ReportAnswer } from '../rpc/report.ts';
 import { catchUpDerivatives, FUTURES_REPORTS } from './collection/derivative-jobs.ts';
 import { queryRows } from './query.ts';
 
@@ -30,9 +31,9 @@ interface OptionRow extends OptionQuote {
 /** What the institutions hold of a product on every day known, oldest first. */
 export const loadPositionDays = async (
   product: FuturesProduct | typeof OPTION_PRODUCT,
-): Promise<PositionDay[]> => {
-  await catchUpDerivatives(`positions-${product}`);
-  return queryRows<PositionDay>(sql`
+): Promise<ReportAnswer<PositionDay>> => {
+  const isLimited = await catchUpDerivatives(`positions-${product}`);
+  const rows = await queryRows<PositionDay>(sql`
     select date::text as date, kind,
       sum(long_contracts - short_contracts) filter (where investor = 'dealer')::int as dealer,
       sum(long_contracts - short_contracts) filter (where investor = 'foreign')::int as foreign,
@@ -42,6 +43,7 @@ export const loadPositionDays = async (
     group by date, kind
     order by date, kind
   `);
+  return { isLimited, rows };
 };
 
 const loadContracts = (): Promise<FuturesContractDay[]> =>
@@ -108,6 +110,10 @@ export const loadOptionChain = async (wanted?: string): Promise<OptionChain | nu
     contracts.find((item) => item.contract === wanted)?.contract ??
     findNearestContract(contracts, date)?.contract ??
     first.contract;
+  // Days on which nobody opened the options are missing, so this need not be the trading day before.
+  const [{ comparedTo }] = await queryRows<{ comparedTo: string | null }>(sql`
+    select max(date)::text as "comparedTo" from ${optionPrice} where date < ${date}
+  `);
   const rows = await queryRows<OptionRow>(sql`
     select now.strike, now.side, now.ask, now.bid, now.close, now.delta, now.settlement,
       now.volume, now.open_interest as "openInterest",
@@ -115,9 +121,7 @@ export const loadOptionChain = async (wanted?: string): Promise<OptionChain | nu
     from ${optionPrice} as now
     left join ${optionPrice} as before
       on before.contract = now.contract and before.strike = now.strike
-        and before.side = now.side and before.date = (
-          select max(date) from ${optionPrice} where date < ${date}
-        )
+        and before.side = now.side and before.date = ${comparedTo}::date
     where now.date = ${date} and now.contract = ${contract}
     order by now.strike
   `);
@@ -133,6 +137,7 @@ export const loadOptionChain = async (wanted?: string): Promise<OptionChain | nu
     return { call: readSide('call'), put: readSide('put'), strike };
   });
   return {
+    comparedTo,
     contract,
     contracts: contracts.map(({ contract: id, expiresOn }) => ({ contract: id, expiresOn })),
     date,

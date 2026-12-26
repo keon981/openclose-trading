@@ -1,4 +1,4 @@
-import { readFuturesSource } from './taiwan-futures.ts';
+import { isBeforeOpening, readFuturesSource } from './taiwan-futures.ts';
 import type { Bar, Instrument } from './types.ts';
 
 export interface TradingHours {
@@ -24,6 +24,8 @@ interface NewestBarContext {
   calendar: TradingCalendar;
   isMarketClosed: boolean;
   now?: number;
+  /** When the latest quote is of. */
+  quotedAt?: number | null;
   timeframe?: string;
 }
 
@@ -32,8 +34,12 @@ const DAY_MINUTES = 24 * 60;
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const MONDAY_TO_FRIDAY = [1, 2, 3, 4, 5];
 
-/** A futures day starts at 18:00 the evening before the date it is named after. */
-const FUTURES_DAY_SHIFT = 6 * 60 * MINUTE;
+const DAY = DAY_MINUTES * MINUTE;
+
+/** A day of the futures of the US starts at 18:00 the evening before the date it is named after. */
+const US_FUTURES_SHIFT = 6 * 60 * MINUTE;
+/** One of Taiwan's starts with the night session, at 15:00. */
+const TAIWAN_FUTURES_SHIFT = 9 * 60 * MINUTE;
 
 /** How long after the source's own delay its last prices may still come in. */
 const SETTLE_MINUTES = 5;
@@ -102,6 +108,17 @@ export const isInSession = (instrument: TradedInstrument, time: number): boolean
   });
 };
 
+/**
+ * Whether Taiwan's futures are not trading. The clock tells the break between the day and the night
+ * session, and the weekend. A holiday shows by the night before it alone, once that is in: it is
+ * under `newestDate`, the next day the market opens.
+ */
+export const isTaiwanFuturesClosed = (
+  instrument: TradedInstrument,
+  newestDate: string,
+  now = Date.now(),
+): boolean => !isInSession(instrument, now) || isBeforeOpening(newestDate, now);
+
 /** Whether new prices may still arrive: the market is open, or its delayed prices are catching up. */
 export const expectsPrices = (
   instrument: Pick<Instrument, 'delayMinutes'> & TradedInstrument,
@@ -130,25 +147,50 @@ const getDateFormat = (timeZone: string): Intl.DateTimeFormat => {
   return format;
 };
 
-/** The date of the trading day a moment belongs to, as 00:00 UTC of that date. */
-export const getTradingDate = (time: number, { timeZone, type }: TradingCalendar): number => {
-  const [year, month, day] = getDateFormat(timeZone)
-    .format(time + (type === 'futures' ? FUTURES_DAY_SHIFT : 0))
-    .split('-')
-    .map(Number);
+const readDate = (time: number, timeZone: string): number => {
+  const [year, month, day] = getDateFormat(timeZone).format(time).split('-').map(Number);
   return Date.UTC(year, month - 1, day);
+};
+
+const isTaiwanFutures = ({ timeZone, type }: TradingCalendar): boolean =>
+  type === 'futures' && timeZone === 'Asia/Taipei';
+
+/** A Saturday or a Sunday as the Monday after it. */
+const skipWeekend = (date: number): number => {
+  const weekday = new Date(date).getUTCDay();
+  const daysAhead = weekday === 6 ? 2 : weekday === 0 ? 1 : 0;
+  return date + daysAhead * DAY;
+};
+
+/**
+ * The date of the trading day a moment belongs to, as 00:00 UTC of that date. The night session of
+ * Taiwan's futures counts towards the next weekday: which of those are holidays is not known here.
+ */
+export const getTradingDate = (time: number, calendar: TradingCalendar): number => {
+  const { timeZone, type } = calendar;
+  if (type !== 'futures') {
+    return readDate(time, timeZone);
+  }
+  return isTaiwanFutures(calendar)
+    ? skipWeekend(readDate(time + TAIWAN_FUTURES_SHIFT, timeZone))
+    : readDate(time + US_FUTURES_SHIFT, timeZone);
 };
 
 /**
  * Whether no more prices will change the newest bar: its market has closed, or has opened again
- * and the first prices, which can be late, are not in yet.
+ * and the first prices, which can be late, are not in yet. A day of Taiwan's futures begins with a
+ * night that is known hours before the day session is, so it also takes a quote of that session.
  */
 export const isNewestBarComplete = (
   { time }: Pick<Bar, 'time'>,
-  { calendar, isMarketClosed, now = Date.now(), timeframe }: NewestBarContext,
+  { calendar, isMarketClosed, now = Date.now(), quotedAt, timeframe }: NewestBarContext,
 ): boolean => {
   // The market closes for the day before a week or a month is over.
   if (timeframe === '1w' || timeframe === '1M') {
+    return false;
+  }
+  // The night before a day ends ahead of 00:00 UTC of its date, and the day session after it.
+  if (isTaiwanFutures(calendar) && (quotedAt ?? -Infinity) < time) {
     return false;
   }
   const barDate = timeframe === '1d' ? time : getTradingDate(time, calendar);

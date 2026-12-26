@@ -206,7 +206,10 @@ export function DerivativesPanel({ onIndicatorAdd, onSymbolOpen, theme }: TabPro
 
   const { name, symbol } = FUTURES_PRODUCTS[product];
   const largeTraderProduct = LARGE_TRADER_PRODUCTS[product] ?? product;
-  const shown = futures?.slice(-CHART_DAYS) ?? [];
+  const contracts = day.contracts.filter((row) => row.product === product);
+  const newestDate = contracts.at(0)?.date.replaceAll('-', '/');
+  const isLimited = day.isLimited || futures?.isLimited || options?.isLimited;
+  const shown = futures?.rows.slice(-CHART_DAYS) ?? [];
   return (
     <div className="grid h-full grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)] gap-4 px-3 pt-2">
       <div className="grid auto-rows-max gap-3 overflow-y-auto pb-2">
@@ -240,12 +243,15 @@ export function DerivativesPanel({ onIndicatorAdd, onSymbolOpen, theme }: TabPro
             法人淨未平倉副圖
           </Button>
           <span className="text-xs text-muted-foreground">
-            {day.isLimited ? 'FinMind 已達額度上限，先顯示已存的資料。' : ''}
-            資料到 {day.contracts[0].date.replaceAll('-', '/')}
+            {isLimited ? 'FinMind 已達額度上限，先顯示已存的資料。' : ''}
+            {newestDate ? `資料到 ${newestDate}` : `還沒有${name}的資料`}
           </span>
         </div>
-        <ContractsTable contracts={day.contracts.filter((row) => row.product === product)} />
-        <PositionsTable name={name} positions={[...(futures ?? []), ...(options ?? [])]} />
+        <ContractsTable contracts={contracts} />
+        <PositionsTable
+          name={name}
+          positions={[...(futures?.rows ?? []), ...(options?.rows ?? [])]}
+        />
         <LargeTradersTable
           positions={day.largeTraders.filter((row) => row.product === largeTraderProduct)}
         />

@@ -40,6 +40,8 @@ interface Dated {
 interface Series<Row extends Dated> {
   fetch: (from: string, to: string) => Promise<Row[]>;
   from: string;
+  /** Whether a night session follows the day's figures, for which it is read again. */
+  hasNight?: boolean;
   insert: (transaction: Transaction, rows: Row[]) => Promise<unknown>;
   /** Whether a row means its day is over; without it, any row does. */
   isDayOver?: (row: Row) => boolean;
@@ -58,7 +60,7 @@ const EXCHANGE_PUBLISHES = '15:30';
 const FINMIND_PUBLISHES = '16:30';
 const POSITIONS_FROM = '2018-06-05';
 const YEAR = 365;
-/** How often a series that is up to date is read again for the night session, in hours. */
+/** How often a series with a night session is read again once it is up to date, in hours. */
 const NIGHT_CHECK = 6;
 const OPTION_DAYS_KEPT = 15;
 /** How long a report is left alone once it had nothing new, or could not be read. */
@@ -72,11 +74,11 @@ const getNewestDate = (rows: Dated[]): string | undefined =>
   );
 
 const findSeriesJob = async <Row extends Dated>(
-  { fetch, from, insert, isDayOver = () => true, report }: Series<Row>,
+  { fetch, from, hasNight = false, insert, isDayOver = () => true, report }: Series<Row>,
   dueDate: string,
 ): Promise<CollectionJob | undefined> => {
   const last = await findLastCollection(report);
-  if (last && last.date >= dueDate && !isOlderThan(last, NIGHT_CHECK)) {
+  if (last && last.date >= dueDate && !(hasNight && isOlderThan(last, NIGHT_CHECK))) {
     return undefined;
   }
   const start = last ? addDays(last.date, 1) : from;
@@ -134,6 +136,7 @@ const findFuturesJob = async (product: FuturesProduct): Promise<CollectionJob | 
     {
       fetch: (from, to) => fetchFuturesPrices(product, from, to),
       from: FUTURES_PRODUCTS[product].from,
+      hasNight: true,
       insert: (transaction, rows) =>
         transaction.insert(futuresPrice).values(rows).onConflictDoNothing(),
       isDayOver: ({ session }) => session === 'day',

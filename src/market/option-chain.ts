@@ -5,7 +5,7 @@ export interface OptionQuote {
   close: number | null;
   delta: number | null;
   openInterest: number;
-  /** From the day before; null without that day. */
+  /** Since the day the chain is compared to; null when it was not listed then. */
   openInterestChange: number | null;
   settlement: number | null;
   volume: number;
@@ -24,6 +24,8 @@ export interface OptionContract {
 }
 
 export interface OptionChain {
+  /** The newest day known before `date`, which can be several trading days earlier. */
+  comparedTo: string | null;
   contract: string;
   /** Everything listed, the nearest first. */
   contracts: OptionContract[];
