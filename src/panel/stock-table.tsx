@@ -9,7 +9,7 @@ import {
   type ScreenOrder,
   type ScreenRow,
 } from '../market/screening.ts';
-import { getTone } from './figures.ts';
+import { getMetricTone } from './figures.ts';
 import { FiguresTable } from './figures-table.tsx';
 
 interface StockTableProps {
@@ -126,15 +126,11 @@ export function StockTable({
                   </Button>
                 </div>
               </TableCell>
-              {metrics.map((id) => {
-                const { choices, isSigned } = getMetric(id);
-                const value = row.metrics[id];
-                return (
-                  <TableCell className={choices || isSigned ? getTone(value) : undefined} key={id}>
-                    {formatMetric(id, value)}
-                  </TableCell>
-                );
-              })}
+              {metrics.map((id) => (
+                <TableCell className={getMetricTone(id, row.metrics)} key={id}>
+                  {formatMetric(id, row.metrics[id])}
+                </TableCell>
+              ))}
               <TableCell>{row.industry}</TableCell>
             </TableRow>
           );

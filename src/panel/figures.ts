@@ -1,3 +1,5 @@
+import { getMetric, type MetricId, type StockMetrics } from '../market/screening.ts';
+
 const plain = new Intl.NumberFormat('zh-TW', { maximumFractionDigits: 2 });
 const signed = new Intl.NumberFormat('zh-TW', {
   maximumFractionDigits: 2,
@@ -38,4 +40,13 @@ export const getTone = (value: number | null | undefined): string => {
     return '';
   }
   return value > 0 ? 'text-rise' : 'text-fall';
+};
+
+/** Close follows the day's change; other signed figures follow their own value. */
+export const getMetricTone = (id: MetricId, metrics: StockMetrics): string | undefined => {
+  if (id === 'close') {
+    return getTone(metrics.change) || undefined;
+  }
+  const { choices, isSigned } = getMetric(id);
+  return choices || isSigned ? getTone(metrics[id]) || undefined : undefined;
 };
